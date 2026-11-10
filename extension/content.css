@@ -1,0 +1,11 @@
+/* Cuota Justa: la cuota que conviene queda resaltada en verde limón.
+   (Las etiquetas y el panel van en Shadow DOM para que los estilos de BetPlay no los afecten.) */
+.cj-value {
+  box-shadow: inset 0 0 0 2px #D6FF3D, 0 0 16px rgba(214, 255, 61, .55) !important;
+  position: relative !important; border-radius: 6px;
+}
+.cj-value::after {
+  content: "VALOR"; position: absolute; top: -7px; right: 4px; z-index: 5; pointer-events: none;
+  background: #D6FF3D; color: #06120D; font: 800 9px/1 Arial, sans-serif; letter-spacing: .08em;
+  padding: 2px 4px; border-radius: 3px; box-shadow: 0 1px 4px rgba(0, 0, 0, .3);
+}

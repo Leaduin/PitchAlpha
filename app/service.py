@@ -86,6 +86,101 @@ def match_center(league_key: str, home: str, away: str, event_id: str | None = N
             "stats": sm.get("stats", []), "events": sm.get("events", [])}
 
 
+_find_cache: dict[tuple, tuple[float, dict | None]] = {}
+_week_cache: dict[str, tuple[float, list]] = {}
+
+
+def _find_cached(home: str, away: str) -> dict | None:
+    key = (home.strip().lower(), away.strip().lower())
+    hit = _find_cache.get(key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    try:
+        res = find_match(home, away)
+    except ValueError:
+        res = None
+    _find_cache[key] = (time.time(), res)
+    return res
+
+
+def _week_cached(league_key: str) -> list:
+    hit = _week_cache.get(league_key)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    try:
+        w = week(league_key)
+    except Exception:  # noqa: BLE001
+        w = []
+    _week_cache[league_key] = (time.time(), w)
+    return w
+
+
+def _espn_logo(path: str | None) -> str | None:
+    """Ruta /img/... -> URL https de ESPN (la extension corre dentro de BetPlay, en https)."""
+    if not path:
+        return None
+    kind, variant, img = path.removeprefix("/img/").removesuffix(".png").split("/")
+    return f"https://a.espncdn.com/combiner/i?img=/i/{kind}/soccer/{variant}/{img}.png&w=64&h=64"
+
+
+def quick(home: str, away: str, odds: dict[str, float], save: bool = False,
+          bankroll: float | None = None, start: str | None = None) -> dict:
+    """Respuesta compacta para la extension de BetPlay: a quien apostar, en simple."""
+    fm = _find_cached(home, away)
+    if not fm:
+        return {"ok": False, "reason": "liga_no_disponible",
+                "message": "Todavía no analizamos esta liga o no reconocimos los equipos."}
+    lg, h, a = fm["league"], fm["home"], fm["away"]
+    # Lo que la extension ve en BetPlay queda disponible en el sitio (cuotas que se llenan solas)
+    try:
+        db.save_bp_odds(lg, h, a, {k: float(v) for k, v in odds.items() if v and v > 1}, start)
+    except Exception:  # noqa: BLE001
+        pass
+    f = next((x for x in _week_cached(lg) if x["home"] == h and x["away"] == a), None)
+    an = analyze(lg, h, a, odds, bankroll, consensus=(f or {}).get("consensus") or None,
+                 kickoff=(f or {}).get("date") if f and not f.get("postponed") else None, save=save)
+    p, v = an["prediction"], an["verdict"]
+    fin = {e["market"]: e["p_final"] for e in an["evaluation"]}
+    pr = {k: fin.get(k, p["markets"][k]) for k in ("1", "X", "2")}
+    top = max(pr, key=pr.get)
+    dh, da = an["display"][h], an["display"][a]
+    if pr["X"] >= max(pr["1"], pr["2"]) or (max(pr["1"], pr["2"]) < 0.42 and pr["X"] >= 0.28):
+        pick = {"kind": "draw", "market": top, "title": "Partido parejo: el empate es muy posible"}
+    else:
+        fav = "1" if pr["1"] >= pr["2"] else "2"
+        team = dh if fav == "1" else da
+        pick = {"kind": "fav" if pr[fav] >= 0.5 else "lean", "market": fav,
+                "title": f"Favorito: {team}" if pr[fav] >= 0.5 else f"Ligera ventaja para {team}"}
+    cr = crests(lg)
+    lgname = config.LEAGUE_BY_KEY[lg]["name"]
+    verdict = {"status": v["status"]}
+    if v["status"] == "apostar":
+        verdict.update({k: v[k] for k in ("market", "name", "odds", "stake", "pct_bankroll", "p_ours", "p_book", "fair_odds")})
+    elif v["status"] == "no_apostar":
+        c = v["closest"]
+        verdict.update({"closest": c["name"], "odds": c["odds"], "p_ours": c["p_ours"],
+                        "min_odds": round((1 + config.MIN_EDGE) / c["p_ours"], 2)})
+    return {
+        "ok": True, "league": lg, "league_name": lgname, "home": h, "away": a,
+        "home_name": dh, "away_name": da,
+        "home_logo": _espn_logo((cr.get(h) or {}).get("logo")), "away_logo": _espn_logo((cr.get(a) or {}).get("logo")),
+        "verdict": verdict, "probs": {k: round(x, 4) for k, x in pr.items()}, "pick": pick,
+        "prediction_id": an.get("prediction_id"),
+    }
+
+
+def quick_batch(items: list[dict], bankroll: float | None = None) -> list[dict]:
+    out = []
+    for it in items[:40]:
+        try:
+            r = quick(it["home"], it["away"], it.get("odds") or {}, save=False, bankroll=bankroll, start=it.get("start"))
+        except Exception as e:  # noqa: BLE001
+            r = {"ok": False, "reason": "error", "message": str(e)}
+        r["key"] = it.get("key")
+        out.append(r)
+    return out
+
+
 def find_match(home: str, away: str) -> dict:
     """Encuentra liga y nombres del modelo a partir de los nombres que muestra BetPlay."""
     from concurrent.futures import ThreadPoolExecutor

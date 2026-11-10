@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS predictions (
     ag INTEGER,
     settled_at TEXT
 );
+CREATE TABLE IF NOT EXISTS betplay_odds (
+    league TEXT NOT NULL,
+    home TEXT NOT NULL,
+    away TEXT NOT NULL,
+    odds TEXT NOT NULL,       -- ultimas cuotas vistas en BetPlay por la extension (JSON)
+    start TEXT,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (league, home, away)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -184,6 +193,41 @@ def finish_prediction(pred_id: int, hg: int, ag: int) -> None:
 def delete_prediction(pred_id: int) -> None:
     with conn() as c:
         c.execute("DELETE FROM predictions WHERE id=?", (pred_id,))
+
+
+# ------------------------------------------- cuotas de BetPlay (extension)
+
+def save_bp_odds(league: str, home: str, away: str, odds: dict, start: str | None = None) -> None:
+    """Guarda las cuotas que la extension vio en BetPlay. Si las anteriores son de hoy,
+    combina mercados (la lista solo trae 1X2; la pagina del partido trae todos)."""
+    if not odds:
+        return
+    with conn() as c:
+        row = c.execute("SELECT odds, start, seen_at FROM betplay_odds WHERE league=? AND home=? AND away=?",
+                        (league, home, away)).fetchone()
+        merged = dict(odds)
+        if row and row["seen_at"][:10] == _now()[:10]:
+            merged = {**json.loads(row["odds"]), **odds}
+        c.execute("INSERT INTO betplay_odds (league, home, away, odds, start, seen_at) VALUES (?,?,?,?,?,?) "
+                  "ON CONFLICT(league, home, away) DO UPDATE SET odds=excluded.odds, "
+                  "start=COALESCE(excluded.start, betplay_odds.start), seen_at=excluded.seen_at",
+                  (league, home, away, json.dumps(merged), start or (row["start"] if row else None),
+                   datetime.now().isoformat(timespec="seconds")))
+
+
+def get_bp_odds(league: str, home: str | None = None, away: str | None = None) -> list[dict]:
+    with conn() as c:
+        if home and away:
+            rows = c.execute("SELECT * FROM betplay_odds WHERE league=? AND home=? AND away=?", (league, home, away))
+        else:
+            rows = c.execute("SELECT * FROM betplay_odds WHERE league=?", (league,))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["odds"] = json.loads(d["odds"])
+            d["age_min"] = round((datetime.now() - datetime.fromisoformat(d["seen_at"])).total_seconds() / 60, 1)
+            out.append(d)
+        return out
 
 
 # ----------------------------------------------------------------- ajustes

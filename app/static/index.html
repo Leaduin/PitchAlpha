@@ -326,9 +326,17 @@ kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-b
 .paste{display:flex;gap:8px}
 .paste input{border-style:dashed;background:var(--paper)}
 .paste input:focus{border-style:solid;background:var(--surface)}
-.paste-hint{font-size:12px;color:var(--muted);margin:6px 0 14px}
-.paste-hint.ok{color:var(--pos)}
-.paste-hint.bad{color:var(--neg)}
+.bp-status{display:flex;align-items:center;gap:10px;font-size:13.5px;padding:10px 14px;border-radius:10px;margin-bottom:14px;background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line-2)}
+.bp-status:empty{display:none}
+.bp-status::before{content:"";flex:0 0 9px;height:9px;border-radius:50%;background:var(--muted)}
+.bp-status.ok{background:color-mix(in srgb,var(--pos) 12%,var(--surface));color:var(--ink);border-color:color-mix(in srgb,var(--pos) 35%,transparent)}
+.bp-status.ok::before{background:var(--pos);box-shadow:0 0 10px var(--pos)}
+.bp-status.ok b{color:var(--pos)}
+.bp-status a{color:var(--accent-ink);font-weight:600}
+.fx .fx-m.bp{color:var(--ink)}
+.path-box{margin:10px 0 0}.path-box code{display:inline-block;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:600 14px/1.3 ui-monospace,Consolas,monospace;color:var(--accent-ink);word-break:break-all}
+.ext-list{margin:8px 0 0;padding-left:18px;color:var(--ink-2)}.ext-list li{margin:6px 0}
+.bp-tag{display:inline-block;background:var(--accent);color:var(--on-accent);font:800 9.5px/1 var(--serif);letter-spacing:.08em;padding:2px 4px;border-radius:3px;margin-right:5px;vertical-align:1px}
 .odd.filled{border-color:var(--pos);transition:border-color .6s}
 .pick{display:flex;align-items:center;gap:14px;padding:14px 24px;border-top:1px solid var(--line-2);background:var(--surface);font-size:14px;flex-wrap:wrap}
 .pick b{font-weight:600}
@@ -639,7 +647,7 @@ dialog{background:var(--surface);border-color:var(--line)}
         <p class="lead">Comparamos lo que paga BetPlay con lo que de verdad indican los números del partido. Si la cuota paga de más, te decimos cuánto apostar. Si no, te lo decimos también.</p>
         <div class="how3">
           <div><div class="n">1</div><h3>Elige un partido</h3><p>De la lista de la semana o escogiendo los equipos.</p></div>
-          <div><div class="n">2</div><h3>Trae las cuotas</h3><p>Con el botón de BetPlay, pegándolas o escribiéndolas.</p></div>
+          <div><div class="n">2</div><h3>Cuotas de BetPlay</h3><p>Llegan solas con la extensión mientras miras BetPlay.</p></div>
           <div><div class="n">3</div><h3>Lee el veredicto</h3><p>Apostar o no, cuánto, y por qué, en palabras simples.</p></div>
         </div>
       </div>
@@ -648,12 +656,7 @@ dialog{background:var(--surface);border-color:var(--line)}
         <div class="panel">
           <div class="versus" id="versus"></div>
           <div class="slip">
-            <div class="slip-top"><p class="slip-hint" style="margin:0">Abre este partido en BetPlay y trae sus cuotas: pégalas o escríbelas.</p><span class="step">2 · Cuotas de BetPlay</span></div>
-            <div class="paste">
-              <input id="paste" type="text" placeholder="Pega aquí lo que copiaste de BetPlay (Ctrl+V)" aria-label="Pegar cuotas copiadas de BetPlay" autocomplete="off">
-              <button class="btn sec" id="paste-btn" type="button">Pegar</button>
-            </div>
-            <p class="paste-hint" id="paste-hint">En BetPlay selecciona con el mouse desde el nombre del partido hasta las cuotas, cópialo (Ctrl+C) y pégalo aquí. Las casillas se llenan solas.</p>
+            <div class="bp-status" id="bp-status" role="status"></div>
             <div class="odds">
               <div class="odd"><label for="o-1" id="l-1">Gana local</label><input id="o-1" data-mkt="1" inputmode="decimal" placeholder="0.00" autocomplete="off"><div class="ref" data-ref="1"></div></div>
               <div class="odd"><label for="o-X">Empate</label><input id="o-X" data-mkt="X" inputmode="decimal" placeholder="0.00" autocomplete="off"><div class="ref" data-ref="X"></div></div>
@@ -693,35 +696,51 @@ dialog{background:var(--surface);border-color:var(--line)}
 
 <!-- ============ CONECTAR BETPLAY ============ -->
 <section class="page" id="p-conectar">
-  <div class="ph"><h1>Trae las cuotas de BetPlay con <em>un clic</em></h1><p>Un botón en tu barra de favoritos que lee el partido que estás viendo en BetPlay y lo abre aquí, con las cuotas ya puestas y el veredicto calculado.</p></div>
+  <div class="ph"><h1>Cuota Justa <em>dentro de BetPlay</em></h1><p>Instala la extensión de Chrome y, mientras navegas BetPlay, verás a quién apostar en cada partido. Las cuotas que veas allá llegan solas a esta app.</p></div>
 
   <div class="panel install">
     <div class="install-step">
       <span class="n">1</span>
-      <div><h3>Muestra la barra de favoritos</h3><p>En Chrome o Edge presiona <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>. Aparece una barra debajo de la dirección de la página.</p></div>
+      <div><h3>Abre las extensiones de Chrome</h3><p>Escribe <kbd>chrome://extensions</kbd> en la barra de direcciones y presiona Enter (en Edge: <kbd>edge://extensions</kbd>).</p></div>
     </div>
     <div class="install-step">
       <span class="n">2</span>
-      <div><h3>Arrastra este botón a esa barra</h3>
-        <p>Mantén presionado el botón con el mouse y suéltalo sobre la barra de favoritos.</p>
-        <div class="bm-wrap"><a class="bm" id="bm-link" href="#" draggable="true">Cuota Justa</a><span class="muted">← arrástrame</span></div>
-      </div>
+      <div><h3>Activa el "Modo de desarrollador"</h3><p>Es un interruptor arriba a la derecha de esa página.</p></div>
     </div>
     <div class="install-step">
       <span class="n">3</span>
-      <div><h3>Úsalo en BetPlay</h3><p>Entra a BetPlay, abre un partido (la página donde ves todas sus cuotas) y toca <b>Cuota Justa</b> en tu barra de favoritos. Esta app se abre con el partido elegido, las cuotas de BetPlay puestas y el veredicto listo.</p></div>
+      <div><h3>Carga la extensión</h3><p>Pulsa <b>"Cargar extensión sin empaquetar"</b> y elige la carpeta <kbd>extension</kbd> que está dentro del proyecto:</p>
+        <p class="path-box"><code id="ext-path">Bot-Betplay-Apuestas-IA\extension</code></p>
+        <p class="muted" style="font-size:13px;margin-top:6px">Aparece un balón verde en la barra de Chrome. Fíjalo con el ícono de la pieza de rompecabezas para tenerlo a mano.</p></div>
+    </div>
+    <div class="install-step">
+      <span class="n">4</span>
+      <div><h3>Abre BetPlay</h3><p>Con Cuota Justa abierta en este computador, entra a BetPlay:</p>
+        <ul class="ext-list">
+          <li><b>En las listas de partidos</b> verás una etiqueta <span class="bp-tag">CJ</span> en cada partido: <i>"Apostar $15.000"</i> o <i>"No apostar"</i>, y la cuota que conviene marcada en verde con <b>VALOR</b>.</li>
+          <li><b>Al abrir un partido</b> aparece un panel con el veredicto, cuánto apostar, lo más probable y las bajas confirmadas.</li>
+          <li><b>Aquí en la app</b>, al elegir ese partido, sus cuotas de BetPlay ya aparecen puestas y el veredicto se calcula solo.</li>
+        </ul></div>
     </div>
   </div>
 
-  <div class="essay"><h2>Qué lee</h2><div>
-    <p>El resultado final (local, empate, visitante), más o menos de 2.5 goles, doble oportunidad y ambos marcan, tal como aparecen en tu pantalla de BetPlay en ese momento.</p>
-    <p>No toca tu cuenta, no lee tu saldo ni tus datos y no hace apuestas. Solo copia los números que ya estás viendo, igual que si los escribieras tú.</p>
+  <div class="essay"><h2>Qué hace y qué no</h2><div>
+    <p>Lee las cuotas que ya ves en tu pantalla de BetPlay y se las pasa a Cuota Justa, que corre en tu computador. No envía nada a otros servidores.</p>
+    <p><b>No apuesta por ti, no hace clic en nada, no lee tu saldo ni tus datos.</b> La apuesta la haces tú, en BetPlay.</p>
   </div></div>
-  <div class="essay"><h2>Si algo falla</h2><div>
-    <p><b>"Abre un partido en BetPlay":</b> estás en la lista de partidos. Entra al partido y vuelve a tocar el botón.</p>
-    <p><b>"No encontré el partido":</b> es una liga que todavía no analizamos (por ejemplo, una copa o una liga pequeña).</p>
-    <p><b>No se abre nada:</b> revisa que Cuota Justa esté corriendo en este computador. Si BetPlay cambia el diseño de su página, puede que haya que actualizar el botón; vuelve aquí y arrástralo de nuevo.</p>
+  <div class="essay"><h2>Ajustes</h2><div>
+    <p>Toca el balón verde en la barra de Chrome para ver si está conectada, cambiar tu presupuesto u ocultar las etiquetas de las listas.</p>
+    <p><b>"No encuentro Cuota Justa":</b> abre la app con <kbd>iniciar.bat</kbd> y recarga BetPlay. <b>"Liga no disponible":</b> es una copa o una liga que todavía no analizamos.</p>
   </div></div>
+
+  <details class="more" style="margin-top:8px">
+    <summary>Alternativa sin instalar nada: botón en favoritos</summary>
+    <div class="panel install" style="margin-top:12px">
+      <div class="install-step"><span class="n">1</span><div><h3>Arrastra este botón a tu barra de favoritos</h3><p>Muéstrala con <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>.</p>
+        <div class="bm-wrap"><a class="bm" id="bm-link" href="#" draggable="true">Cuota Justa</a><span class="muted">← arrástrame</span></div></div></div>
+      <div class="install-step"><span class="n">2</span><div><h3>Tócalo en la página de un partido de BetPlay</h3><p>Se abre esta app con ese partido y sus cuotas. No marca nada dentro de BetPlay.</p></div></div>
+    </div>
+  </details>
 </section>
 
 <!-- ============ RESULTADOS ============ -->
@@ -986,13 +1005,12 @@ async function importFromBetPlay(d) {
   const f = i >= 0 ? S.week[i] : null;
   const btn = i >= 0 ? document.querySelector(`#fx button[data-i="${i}"]`) : null;
   if (btn) btn.setAttribute("aria-pressed", "true");
-  selectMatch({home: r.home, away: r.away, date: f && !f.postponed ? f.date : null, postponed: false,
+  selectMatch({home: r.home, away: r.away, date: f && !f.postponed ? f.date : null, postponed: false, skipBp: true,
                whenText: d.start ? "En BetPlay: " + d.start : null, consensus: f?.consensus || {}, fixture_id: null});
   const odds = d.o || {};
   Object.entries(odds).forEach(([k, v]) => { const inp = document.querySelector(`[data-mkt="${k}"]`); if (inp && v > 1) inp.value = Number(v).toFixed(2); });
   if (["OVER_2.5", "UNDER_2.5", "BTTS_SI", "BTTS_NO", "1X", "X2"].some(k => odds[k])) document.querySelector("details.more").open = true;
-  $("#paste-hint").className = "paste-hint ok";
-  $("#paste-hint").textContent = `${Object.keys(odds).length} cuotas traídas de BetPlay. Si cambian allá, vuelve a tocar el botón.`;
+  setBpStatus("ok", `<span><b>${Object.keys(odds).length} cuotas de BetPlay</b> traídas desde BetPlay${d.start ? ` · inicio ${esc(d.start)}` : ""}</span>`);
   await analyze();
 }
 
@@ -1036,6 +1054,7 @@ async function init() {
   $("#s-league").innerHTML = S.leagues.filter(l => l.backtest).map(l => `<option value="${l.key}">${esc(l.name.replace(" - ", " · "))}</option>`).join("");
   const now = new Date(), last = now.getMonth() >= 6 ? now.getFullYear() - 1 : now.getFullYear() - 2;
   $("#s-season").innerHTML = [0, 1, 2].map(i => `<option value="${last - i}">${last - i}/${String(last - i + 1).slice(2)}</option>`).join("");
+  if (S.status.extension_path) $("#ext-path").textContent = S.status.extension_path;
   const bm = $("#bm-link");
   bm.href = "javascript:" + encodeURIComponent(BM_SRC.replace("__BASE__", location.origin));
   bm.onclick = e => { e.preventDefault(); toast("Arrástralo a tu barra de favoritos; desde aquí no hace nada"); };
@@ -1057,7 +1076,9 @@ async function loadLeague() {
   const teamsP = api("/api/teams?league=" + lg).catch(e => ({error: e.message}));
   const weekP = api("/api/week?league=" + lg).catch(() => []);
   const crestsP = api("/api/crests?league=" + lg).catch(() => ({}));
-  const [teams, week, crests] = await Promise.all([teamsP, weekP, crestsP]);
+  const bpP = api("/api/betplay-odds?league=" + lg).catch(() => ({}));
+  const [teams, week, crests, bpMap] = await Promise.all([teamsP, weekP, crestsP, bpP]);
+  S.bpMap = bpMap || {};
   clearTimeout(slow);
   if (lg !== $("#league").value) return; // el usuario cambió de liga mientras cargaba
   if (teams.error) { $("#fx").innerHTML = ""; $("#fx-empty").hidden = false; $("#fx-empty").textContent = teams.error; return; }
@@ -1082,12 +1103,14 @@ async function loadLeague() {
     const d = new Date(f.date);
     const day = f.live ? "En vivo ahora" : f.postponed ? "Aplazados · fecha por confirmar" : d.toLocaleDateString("es-CO", {weekday: "long", day: "numeric", month: "long"});
     if (day !== lastDay) { html += `<li class="day">${esc(day[0].toUpperCase() + day.slice(1))}</li>`; lastDay = day; }
-    const c = f.consensus || {};
+    const bp = S.bpMap?.[`${f.home}|${f.away}`];
+    const bpOk = bp && bp.age_min <= BP_MAX_AGE && bp.odds?.["1"];
+    const c = bpOk ? bp.odds : (f.consensus || {});
     html += `<li><button data-i="${i}" aria-pressed="false" aria-label="${esc(tn(f.home))} contra ${esc(tn(f.away))}">
       <span class="fx-t">${crest(f.home, 22)}<span>${esc(ts(f.home))}</span>${f.live ? `<span class="sc">${esc(f.hg ?? 0)}</span>` : ""}</span>
       <span class="fx-m${f.live ? " live" : ""}">${f.live ? `<span class="live-badge">${esc(f.clock || "Vivo")}</span>` : f.postponed ? "Era el " + d.toLocaleDateString("es-CO", {day: "numeric", month: "short"}) : d.toLocaleTimeString("es-CO", {hour: "numeric", minute: "2-digit"})}</span>
       <span class="fx-t">${crest(f.away, 22)}<span>${esc(ts(f.away))}</span>${f.live ? `<span class="sc">${esc(f.ag ?? 0)}</span>` : ""}</span>
-      <span class="fx-m num" title="Promedio de otras casas: local · empate · visitante">${c["1"] ? `${odd(c["1"])} · ${odd(c["X"])} · ${odd(c["2"])}` : ""}</span></button></li>`;
+      <span class="fx-m num${bpOk ? " bp" : ""}" title="${bpOk ? "Cuotas de BetPlay (extensión)" : "Promedio de otras casas"}: local · empate · visitante">${c["1"] ? `${bpOk ? `<span class="bp-tag">BP</span>` : ""}${odd(c["1"])} · ${odd(c["X"])} · ${odd(c["2"])}` : ""}</span></button></li>`;
   });
   $("#fx").innerHTML = html;
   setTimeout(renderTicker, 0);
@@ -1128,8 +1151,8 @@ function selectMatch(m) {
   $("#l-1x").textContent = ts(m.home) + " o empate";
   $("#l-x2").textContent = ts(m.away) + " o empate";
   $$("[data-mkt]").forEach(i => i.value = "");
-  $("#paste-hint").className = "paste-hint";
-  $("#paste-hint").textContent = "En BetPlay selecciona con el mouse desde el nombre del partido hasta las cuotas, cópialo (Ctrl+C) y pégalo aquí. Las casillas se llenan solas.";
+  if (m.skipBp) setBpStatus("", "");
+  else { setBpStatus("wait", "<span>Buscando cuotas de BetPlay…</span>"); loadBetplayOdds(true); }
   $$("[data-ref]").forEach(r => { const v = m.consensus[r.dataset.ref]; r.textContent = v ? `Otras casas: ${odd(v)}` : ""; });
   if (innerWidth < 980) $("#work").scrollIntoView({behavior: "smooth"});
   $("#o-1").focus({preventScroll: innerWidth < 980});
@@ -1206,44 +1229,41 @@ function renderMC(mc) {
 }
 
 /* ---------- Paso 2-3: veredicto ---------- */
-/* ---------- Pegar cuotas copiadas de BetPlay ---------- */
-function parsePasted(text) {
-  const t = String(text || "").replace(/ /g, " ");
-  const num = s => parseFloat(s.replace(",", "."));
-  const ODD = "(\\d{1,3}[.,]\\d{1,2})";
-  const out = {};
-  const grab = (re, key) => { const m = t.match(re); if (m) out[key] = num(m[1]); };
-  grab(new RegExp("(?:m[aá]s\\s+de|over)\\s*2[.,]5\\D{0,40}?" + ODD, "i"), "OVER_2.5");
-  grab(new RegExp("(?:menos\\s+de|under)\\s*2[.,]5\\D{0,40}?" + ODD, "i"), "UNDER_2.5");
-  grab(new RegExp("ambos[^\\n]*?marcan[\\s\\S]{0,40}?s[ií]\\D{0,20}?" + ODD, "i"), "BTTS_SI");
-  // Quitar las lineas de goles (su "2.5" no es una cuota) y quedarnos con los numeros del 1X2
-  const rest = t.replace(/(m[aá]s|menos)\s+de\s+\d+[.,]5\D{0,40}?\d{1,3}[.,]\d{1,2}/gi, " ")
-                .replace(/(over|under)\s*\d+[.,]5\D{0,40}?\d{1,3}[.,]\d{1,2}/gi, " ")
-                .replace(/\d{1,2}[.:]\d{2}\s*(a\.?\s*m\.?|p\.?\s*m\.?|h)/gi, " ");
-  const nums = (rest.match(/\d{1,3}[.,]\d{1,2}/g) || []).map(num).filter(x => x > 1 && x < 200);
-  if (nums.length >= 3) { out["1"] = nums[0]; out["X"] = nums[1]; out["2"] = nums[2]; }
-  return out;
-}
-function applyPasted(text) {
-  const o = parsePasted(text), keys = Object.keys(o), hint = $("#paste-hint");
-  hint.classList.remove("ok", "bad");
-  if (!keys.length) { hint.classList.add("bad"); hint.textContent = "No encontré cuotas en lo que pegaste. Copia desde el nombre del partido hasta las cuotas, o escríbelas abajo."; return; }
-  keys.forEach(k => {
-    const inp = document.querySelector(`[data-mkt="${k}"]`); if (!inp) return;
-    inp.value = o[k].toFixed(2);
+/* ---------- Cuotas de BetPlay traídas por la extensión ---------- */
+const BP_MAX_AGE = 360; // minutos: cuotas más viejas no se usan
+const ago = m => m < 1 ? "hace un momento" : m < 60 ? `hace ${Math.round(m)} min` : `hace ${Math.round(m / 60)} h`;
+function setBpStatus(kind, html) { const el = $("#bp-status"); el.className = "bp-status " + kind; el.innerHTML = html; }
+function fillOdds(odds) {
+  let n = 0;
+  Object.entries(odds || {}).forEach(([k, v]) => {
+    const inp = document.querySelector(`[data-mkt="${k}"]`);
+    if (!inp || !(v > 1)) return;
+    inp.value = Number(v).toFixed(2); n++;
     const box = inp.closest(".odd"); box.classList.add("filled"); setTimeout(() => box.classList.remove("filled"), 1800);
   });
-  if (o["OVER_2.5"] || o["BTTS_SI"]) document.querySelector("details.more").open = true;
-  hint.classList.add("ok");
-  hint.textContent = `Listo: llené ${keys.length} cuota${keys.length > 1 ? "s" : ""}. Revisa que coincidan con BetPlay y pulsa Ver veredicto.`;
-  $("#paste").value = "";
+  if (["OVER_2.5", "UNDER_2.5", "BTTS_SI", "BTTS_NO", "1X", "X2"].some(k => odds?.[k])) document.querySelector("details.more").open = true;
+  return n;
 }
-$("#paste").addEventListener("paste", e => { e.preventDefault(); applyPasted(e.clipboardData.getData("text")); });
-$("#paste").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); applyPasted($("#paste").value); } });
-$("#paste-btn").onclick = async () => {
-  try { applyPasted(await navigator.clipboard.readText()); }
-  catch { $("#paste").focus(); toast("Pega con Ctrl+V dentro de la casilla"); }
-};
+async function loadBetplayOdds(auto = true) {
+  const m = S.match; if (!m || m.skipBp) return;
+  let r = null;
+  try { r = await api(`/api/betplay-odds?${new URLSearchParams({league: m.league, home: m.home, away: m.away})}`); } catch {}
+  if (S.match !== m) return;
+  if (r && r.odds && r.age_min <= BP_MAX_AGE) {
+    const sig = JSON.stringify(r.odds), changed = sig !== m.bpSig;
+    m.bpSig = sig;
+    if (changed) {
+      const n = fillOdds(r.odds);
+      setBpStatus("ok", `<span><b>${n} cuotas de BetPlay</b> traídas por la extensión · ${ago(r.age_min)}${r.start ? ` · inicio ${esc(r.start)}` : ""}</span>`);
+      if (auto) analyze();
+    }
+  } else if (!m.bpSig) {
+    setBpStatus("wait", `<span>Aún no hay cuotas de BetPlay para este partido. Ábrelo en BetPlay con la <a href="#conectar">extensión Cuota Justa</a> y llegarán aquí solas. También puedes escribirlas abajo.</span>`);
+  }
+}
+// Al volver de la pestaña de BetPlay, traer las cuotas nuevas y recalcular
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.match) loadBetplayOdds(true); });
+setInterval(() => { if (!document.hidden && S.match) loadBetplayOdds(true); }, 60000);
 
 /* ---------- Pronóstico en palabras ---------- */
 function pickInfo(p, evals) {

@@ -16,6 +16,25 @@ Si el modelo configurado deja de existir, se elige otro disponible automáticame
 > realista es una ventaja pequeña a largo plazo, y solo si el backtest y tu registro real lo
 > demuestran. Apuesta solo lo que puedas perder.
 
+## Extensión de Chrome para BetPlay (carpeta `extension/`)
+
+Muestra Cuota Justa **dentro de BetPlay** y envía las cuotas que ves al sitio:
+
+1. `chrome://extensions` → activa **Modo de desarrollador** → **Cargar extensión sin empaquetar** →
+   elige la carpeta `extension`.
+2. Con la app abierta (`iniciar.bat`), entra a BetPlay:
+   - **Listas de partidos:** etiqueta `CJ · Apostar $15.000` o `CJ · No apostar` en cada partido y la
+     cuota que conviene resaltada en verde con "VALOR".
+   - **Página de un partido:** panel con veredicto, monto, lo más probable y bajas confirmadas;
+     botón "Ya aposté" para registrar la apuesta (se liquida sola al terminar).
+   - **En la app:** al elegir ese partido, sus cuotas de BetPlay aparecen puestas solas
+     (`/api/betplay-odds`) y el veredicto se calcula; al volver de la pestaña de BetPlay se actualizan.
+3. El ícono del balón abre los ajustes: conexión, presupuesto, mostrar/ocultar etiquetas.
+
+Solo habla con `http://localhost`; no apuesta, no hace clic y no lee tu cuenta. Detecta los
+partidos buscando grupos de 3 botones de cuota con "Empate" al medio (sirve en destacados,
+listas y página del partido). Endpoints que usa: `/api/quick`, `/api/quick-batch`, `/api/match-center`.
+
 ## Cuotas de BetPlay con un clic (botón "Cuota Justa")
 
 BetPlay (plataforma Kambi) bloquea la lectura automática de sus cuotas (responde 429), así que

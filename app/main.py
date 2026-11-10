@@ -72,7 +72,8 @@ def status():
             "api_football": api_football.enabled(), "bankroll": config.BANKROLL,
             "min_edge": config.MIN_EDGE, "kelly_fraction": config.KELLY_FRACTION,
             "max_stake_pct": config.MAX_STAKE_PCT, "xg_weight": config.XG_WEIGHT,
-            "w_model": results.current_w_model()}
+            "w_model": results.current_w_model(),
+            "extension_path": str(config.ROOT / "extension")}
 
 
 @app.get("/api/leagues")
@@ -126,6 +127,40 @@ def delete_prediction(pred_id: int):
 @app.get("/api/week")
 def week(league: str):
     return _wrap(service.week, league)
+
+
+class QuickIn(BaseModel):
+    home: str
+    away: str
+    odds: dict[str, float] = {}
+    bankroll: float | None = None
+    save: bool = True
+    start: str | None = None
+
+
+class QuickBatchIn(BaseModel):
+    items: list[dict]
+    bankroll: float | None = None
+
+
+@app.post("/api/quick")
+def quick(body: QuickIn):
+    odds = {k: v for k, v in body.odds.items() if v and v > 1}
+    return _wrap(service.quick, body.home, body.away, odds, body.save, body.bankroll, body.start)
+
+
+@app.post("/api/quick-batch")
+def quick_batch(body: QuickBatchIn):
+    return _wrap(service.quick_batch, body.items, body.bankroll)
+
+
+@app.get("/api/betplay-odds")
+def betplay_odds(league: str, home: str | None = None, away: str | None = None):
+    """Cuotas de BetPlay que trajo la extension (del partido o de toda la liga)."""
+    rows = db.get_bp_odds(league, home, away)
+    if home and away:
+        return rows[0] if rows else {"found": False}
+    return {f"{r['home']}|{r['away']}": r for r in rows}
 
 
 @app.get("/api/match-center")
