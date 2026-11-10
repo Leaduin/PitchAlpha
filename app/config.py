@@ -1,0 +1,69 @@
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+CACHE_DIR = ROOT / "cache"
+CACHE_DIR.mkdir(exist_ok=True)
+DB_PATH = ROOT / "data.db"
+
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").lower()
+LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+LLM_MODEL = os.getenv("LLM_MODEL", "")
+
+API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
+
+BANKROLL = float(os.getenv("BANKROLL", "500000"))
+KELLY_FRACTION = float(os.getenv("KELLY_FRACTION", "0.25"))
+MAX_STAKE_PCT = float(os.getenv("MAX_STAKE_PCT", "0.03"))
+MIN_EDGE = float(os.getenv("MIN_EDGE", "0.05"))
+# Peso del xG por tiros frente a los goles reales al entrenar (0 = solo goles)
+XG_WEIGHT = float(os.getenv("XG_WEIGHT", "0.5"))
+
+# Todas las ligas disponibles, sin claves.
+#   key "fd:XX" -> historico europeo football-data (con tiros y cuotas; permite backtest)
+#   key "fx:XXX" -> ligas extra de football-data (resultados + cuotas de cierre)
+#   key "es:slug" -> solo ESPN (resultados y programacion)
+# "espn" es el slug usado para saber que partidos vienen.
+# "fx_country" / "fx_league": nombres en new_league_fixtures.csv (cuotas de otras casas)
+LEAGUES = [
+    {"key": "es:col.1", "name": "Colombia · Liga BetPlay", "espn": "col.1"},
+    {"key": "fd:E0", "name": "Inglaterra · Premier League", "espn": "eng.1"},
+    {"key": "fd:SP1", "name": "España · La Liga", "espn": "esp.1"},
+    {"key": "fd:I1", "name": "Italia · Serie A", "espn": "ita.1"},
+    {"key": "fd:D1", "name": "Alemania · Bundesliga", "espn": "ger.1"},
+    {"key": "fd:F1", "name": "Francia · Ligue 1", "espn": "fra.1"},
+    {"key": "fd:N1", "name": "Países Bajos · Eredivisie", "espn": "ned.1"},
+    {"key": "fd:P1", "name": "Portugal · Primeira Liga", "espn": "por.1"},
+    {"key": "fd:E1", "name": "Inglaterra · Championship", "espn": "eng.2"},
+    {"key": "fx:ARG", "name": "Argentina · Liga Profesional", "espn": "arg.1", "fx_country": "Argentina"},
+    {"key": "fx:BRA", "name": "Brasil · Serie A", "espn": "bra.1", "fx_country": "Brazil"},
+    {"key": "fx:MEX", "name": "México · Liga MX", "espn": "mex.1", "fx_country": "Mexico"},
+    {"key": "fx:USA", "name": "Estados Unidos · MLS", "espn": "usa.1", "fx_country": "USA"},
+]
+LEAGUE_BY_KEY = {lg["key"]: lg for lg in LEAGUES}
+
+# Ligas con historico de tiros + cuotas (las unicas donde corre el backtest)
+HISTORICAL_LEAGUES = {
+    "E0": "Inglaterra - Premier League",
+    "E1": "Inglaterra - Championship",
+    "SP1": "Espana - La Liga",
+    "I1": "Italia - Serie A",
+    "D1": "Alemania - Bundesliga",
+    "F1": "Francia - Ligue 1",
+    "N1": "Paises Bajos - Eredivisie",
+    "P1": "Portugal - Primeira Liga",
+}
+
+# Ligas via API-Football (requiere API_FOOTBALL_KEY). id -> nombre
+API_FOOTBALL_LEAGUES = {
+    239: "Colombia - Liga BetPlay",
+    13: "Copa Libertadores",
+    11: "Copa Sudamericana",
+    128: "Argentina - Liga Profesional",
+    71: "Brasil - Serie A",
+    262: "Mexico - Liga MX",
+}
