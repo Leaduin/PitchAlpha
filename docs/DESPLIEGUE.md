@@ -16,7 +16,7 @@ Orden: **1 Supabase → 2 Google → 3 servidor → 4 GitHub → 5 extensión �
 ## 1. Supabase: base de datos y cuentas (gratis)
 
 1. Entra a https://supabase.com y crea una cuenta (puedes usar tu Google).
-2. **New project**: nombre `cuota-justa`, región `South America (São Paulo)`, inventa una contraseña de base de datos y **guárdala** (la necesitas en el paso 1.4).
+2. **New project**: nombre `cuota-justa`, región `East US (North Virginia)` (la misma zona del servidor en Render; Render no tiene Sudamérica), inventa una contraseña de base de datos y **guárdala** (la necesitas en el paso 1.4).
 3. Cuando termine de crear (1-2 min), ve a **Project Settings → API** y copia:
    - `Project URL` → será `SUPABASE_URL`
    - `anon public` key → será `SUPABASE_ANON_KEY` (es pública, va al navegador)

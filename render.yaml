@@ -4,6 +4,7 @@ services:
     name: cuota-justa
     runtime: docker
     plan: free
+    region: virginia    # igual que Supabase "East US (North Virginia)"; Render no tiene Sudamerica
     healthCheckPath: /api/health
     envVars:
       - key: DISABLE_BACKGROUND
