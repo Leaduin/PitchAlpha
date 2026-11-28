@@ -213,3 +213,16 @@ def test_teclado_y_cuotas_escritas(sent, monkeypatch):
     assert db.get_bp_odds("es:col.1", "Nacional", "Millonarios")[0]["odds"] == {"1": 2.1, "X": 3.2, "2": 3.4}
     t.handle_update({"message": {"chat": {"id": 7}, "text": "hola"}})
     assert days[-1] == "hoy"  # cualquier otra cosa muestra lo de hoy
+
+
+def test_tarjeta_del_partido_es_png():
+    from app import card
+    png = card.render("Santa Fe", "Atl. Nacional", None, None, "Colombia · Liga BetPlay", "Mañana 7:30 pm",
+                      {"1": 0.39, "X": 0.29, "2": 0.32}, "#c8102e", "#00843d", "Lo más probable: Santa Fe o empate")
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 5000
+
+
+def test_enlace_a_la_app(monkeypatch):
+    monkeypatch.setenv("APP_PUBLIC_URL", "https://mi-app.onrender.com/")
+    assert t.app_link() == "https://mi-app.onrender.com"
+    assert t.app_button()[0]["url"] == "https://mi-app.onrender.com"

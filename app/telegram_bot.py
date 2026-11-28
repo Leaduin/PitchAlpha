@@ -122,6 +122,25 @@ def send(chat_id, text: str, buttons: list[list[dict]] | None = None, keyboard: 
         _api("sendMessage", **params)
 
 
+def send_photo(chat_id, png: bytes, caption: str | None = None) -> bool:
+    try:
+        r = requests.post(f"{API}/bot{TOKEN}/sendPhoto", timeout=40,
+                          data={"chat_id": chat_id, "caption": caption or "", "parse_mode": "HTML"},
+                          files={"photo": ("partido.png", png, "image/png")})
+        return bool(r.json().get("ok"))
+    except (requests.RequestException, ValueError):
+        return False
+
+
+def app_link() -> str:
+    """Dirección de la app (web y celular). En la nube es la de Render."""
+    return (os.getenv("APP_PUBLIC_URL") or public_url() or "https://cuota-justa-dfav.onrender.com").rstrip("/")
+
+
+def app_button() -> list[dict]:
+    return [{"text": "🌐 Abrir Cuota Justa (web y celular)", "url": app_link()}]
+
+
 def edit(chat_id, message_id, text: str, buttons: list[list[dict]] | None = None) -> None:
     """Cambia un mensaje del bot en el sitio (para navegar menús sin llenar el chat)."""
     r = _api("editMessageText", chat_id=chat_id, message_id=message_id, text=text[:4000], parse_mode="HTML",
@@ -585,6 +604,9 @@ Usa los botones de abajo: 📅 Hoy · 📆 Mañana · 🗓 Semana → eliges la 
  • de "Mis apuestas" o tu cupón → lo registro y te aviso al terminar
  • de una lista de partidos con cuotas → te digo cuáles valen la pena
 
+🌐 App web y celular: se abre con el botón "App" junto al chat o en {url}
+   (en el celular: menú del navegador → "Instalar aplicación").
+
 <i>Ningún sistema gana siempre. Apuesta solo lo que puedas perder. +18.</i>"""
 
 
@@ -638,12 +660,36 @@ def show_match(chat, lg: str, h: str, a: str, back: str | None = None) -> None:
             "pid": c["analysis"].get("prediction_id")})}])
     if back:
         buttons.append([{"text": "⬅️ Volver a los partidos", "callback_data": back}])
-    logo = None
     try:
-        logo = service._espn_logo((service.crests(lg).get(h) or {}).get("logo"))
-    except Exception:  # noqa: BLE001 - el escudo es opcional
-        pass
-    send(chat, fmt_analysis(c), buttons, preview_url=logo)
+        send_card(chat, lg, c)
+    except Exception as e:  # noqa: BLE001 - la tarjeta es opcional
+        print("[telegram] tarjeta falló:", e)
+    send(chat, fmt_analysis(c), buttons)
+
+
+def _logo_bytes(meta: dict) -> bytes | None:
+    from app.data import espn
+    path = (meta or {}).get("logo") or (meta or {}).get("logo_dark")
+    if not path:
+        return None
+    kind, variant, img = path.removeprefix("/img/").removesuffix(".png").split("/")
+    return espn.image(kind, variant, img)
+
+
+def send_card(chat, lg: str, c: dict) -> None:
+    """Foto del partido: escudo de cada equipo, fecha y probabilidades."""
+    from app import card
+    cr = service.crests(lg)
+    mh, ma = cr.get(c["home"]) or {}, cr.get(c["away"]) or {}
+    v = c["verdict"]
+    if v.get("status") == "apostar":
+        line = f"Apuesta a {v['name']} a {v['odds']} · {money(v['stake'])}"
+    else:
+        line = f"Lo más probable: {c['pick_name']} ({c100(c['pick_p'])} de 100)"
+    when = local_time(c.get("date")) or "Fecha por confirmar"
+    png = card.render(mh.get("short") or c["hn"], ma.get("short") or c["an"], _logo_bytes(mh), _logo_bytes(ma),
+                      c["league_name"], when.capitalize(), c["probs"], mh.get("color"), ma.get("color"), line)
+    send_photo(chat, png)
 
 
 def cmd_hoy(chat, arg: str = "") -> None:
@@ -905,7 +951,7 @@ def menu_day(chat, day: str = "hoy", msg_id=None) -> None:
     if not fx:
         text = (f"No hay partidos <b>{title}</b> en las ligas que analizamos. 😴\n"
                 "Mira otro día:")
-        buttons = [_day_nav(day)]
+        buttons = [_day_nav(day), app_button()]
     else:
         n = sum(len(v) for v in fx.values())
         live = sum(1 for v in fx.values() for f in v if f.get("live"))
@@ -915,6 +961,7 @@ def menu_day(chat, day: str = "hoy", msg_id=None) -> None:
                      "callback_data": f"l:{day}:{i}"}] for i, v in fx.items()]
         buttons.append(_day_nav(day))
         buttons.append([{"text": "🧮 Combinada del día", "callback_data": "cb:3"}])
+    buttons.append(app_button())
     edit(chat, msg_id, text, buttons) if msg_id else send(chat, text, buttons)
 
 
@@ -953,6 +1000,7 @@ def open_match(chat, day: str, idx: int, n: int) -> None:
 def welcome(chat) -> None:
     send(chat, "⚽ <b>Cuota Justa</b>\nTe digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay "
                "a mano.\n\n📸 También puedes mandarme un <b>pantallazo</b> de BetPlay (tu cupón o las cuotas).\n"
+               f"🌐 La app en la web y el celular: {app_link()}\n"
                "<i>+18 · Apuesta solo lo que puedas perder.</i>", keyboard=KEYBOARD)
     menu_day(chat, "hoy")
 
@@ -1026,7 +1074,7 @@ def handle_update(upd: dict) -> None:
             if cmd == "start":
                 welcome(chat)
             elif cmd in ("ayuda", "help"):
-                send(chat, HELP, keyboard=KEYBOARD)
+                send(chat, HELP.replace('{url}', app_link()), keyboard=KEYBOARD)
             elif cmd in COMMANDS:
                 COMMANDS[cmd](chat, arg)
             else:
@@ -1036,7 +1084,7 @@ def handle_update(upd: dict) -> None:
             if kind == "day":
                 menu_day(chat, val)
             elif kind == "help":
-                send(chat, HELP, keyboard=KEYBOARD)
+                send(chat, HELP.replace('{url}', app_link()), keyboard=KEYBOARD)
             else:
                 COMMANDS[val](chat, "")
         elif take_odds(chat, text):
@@ -1116,10 +1164,15 @@ def poll_forever() -> None:
             _pool.submit(handle_update, upd)
 
 
+def setup_menu_button() -> None:
+    _api("setChatMenuButton", menu_button={"type": "web_app", "text": "App", "web_app": {"url": app_link()}})
+
+
 def setup_webhook(base: str) -> bool:
     r = _api("setWebhook", url=f"{base}/api/telegram/webhook", secret_token=webhook_secret(),
              allowed_updates=ALLOWED_UPDATES, drop_pending_updates=False, max_connections=10)
     _api("setMyCommands", commands=BOT_COMMANDS)
+    setup_menu_button()
     print("[telegram] webhook", "listo" if r.get("ok") else f"falló: {r.get('description')}")
     return bool(r.get("ok"))
 
