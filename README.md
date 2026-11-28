@@ -1,5 +1,5 @@
 ---
-title: Cuota Justa
+title: PitchAlpha
 emoji: ⚽
 colorFrom: green
 colorTo: yellow
@@ -8,7 +8,7 @@ app_port: 7860
 pinned: false
 ---
 
-# Cuota Justa (fútbol · BetPlay)
+# PitchAlpha (fútbol · BetPlay)
 
 Te dice, en palabras simples, si una cuota de BetPlay vale la pena y cuánto apostar.
 
@@ -28,12 +28,12 @@ Si el modelo configurado deja de existir, se elige otro disponible automáticame
 
 ## Extensión de Chrome para BetPlay (carpeta `extension/`)
 
-Muestra Cuota Justa **dentro de BetPlay** y envía las cuotas que ves al sitio:
+Muestra PitchAlpha **dentro de BetPlay** y envía las cuotas que ves al sitio:
 
 1. `chrome://extensions` → activa **Modo de desarrollador** → **Cargar extensión sin empaquetar** →
    elige la carpeta `extension`.
 2. Con la app abierta (`iniciar.bat`), entra a BetPlay:
-   - **Listas de partidos:** etiqueta `CJ · Apostar $15.000` o `CJ · No apostar` en cada partido y la
+   - **Listas de partidos:** etiqueta `PA · Apostar $15.000` o `PA · No apostar` en cada partido y la
      cuota que conviene resaltada en verde con "VALOR".
    - **Página de un partido:** panel con veredicto, monto, lo más probable y bajas confirmadas;
      botón "Ya aposté" para registrar la apuesta (se liquida sola al terminar).
@@ -69,12 +69,12 @@ Los pantallazos los lee un modelo con visión gratis (Groq `qwen/qwen3.8-27b`, `
 cupones se liquidan solos con el marcador de ESPN cuando el partido es de una liga que analizamos;
 los demás (Champions, Europa League…) se marcan con los botones de `/pendientes`.
 
-## Cuotas de BetPlay con un clic (botón "Cuota Justa")
+## Cuotas de BetPlay con un clic (botón "PitchAlpha")
 
 BetPlay (plataforma Kambi) bloquea la lectura automática de sus cuotas (responde 429), así que
 el servidor no las descarga. En su lugar hay un **marcador** (bookmarklet):
 
-1. Abre la sección **Conectar BetPlay** de la app y arrastra el botón "Cuota Justa" a la barra
+1. Abre la sección **Conectar BetPlay** de la app y arrastra el botón "PitchAlpha" a la barra
    de favoritos (Ctrl+Shift+B para mostrarla).
 2. En BetPlay abre un partido y toca el botón. Lee de tu pantalla el 1X2, más/menos 2.5,
    doble oportunidad y ambos marcan (botones `.KambiBC-betty-outcome` dentro de cada

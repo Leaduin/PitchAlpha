@@ -1,5 +1,5 @@
-// Cuota Justa para BetPlay
-// Lee las cuotas que ya ves en pantalla, le pregunta a la app Cuota Justa (en tu computador)
+// PitchAlpha para BetPlay
+// Lee las cuotas que ya ves en pantalla, le pregunta a la app PitchAlpha (en tu computador)
 // y muestra a quién apostar. Nunca hace clic en apuestas ni toca tu cuenta.
 (() => {
   if (window.__cuotaJusta) return;
@@ -33,7 +33,7 @@
     host.title = title;
     host.style.cssText = "position:absolute !important;left:50% !important;top:0 !important;transform:translate(-50%,calc(-100% - 4px)) !important;" +
       "z-index:6 !important;display:block !important;margin:0 !important;padding:0 !important;border:0 !important;background:none !important;width:auto !important;height:auto !important";
-    host.attachShadow({ mode: "open" }).innerHTML = `<style>${BADGE_CSS}</style><span class="b ${kind}"><span class="t">CJ</span>${text}</span>`;
+    host.attachShadow({ mode: "open" }).innerHTML = `<style>${BADGE_CSS}</style><span class="b ${kind}"><span class="t">PA</span>${text}</span>`;
     return host;
   }
 
@@ -99,14 +99,14 @@
     let badge;
     if (v.status === "apostar") {
       badge = makeBadge("go", `Apostar ${esc(money(v.stake))}`,
-        `Cuota Justa: ${v.name} a ${odd(v.odds)} · apuesta ${money(v.stake)}\n` +
+        `PitchAlpha: ${v.name} a ${odd(v.odds)} · apuesta ${money(v.stake)}\n` +
         `Calculamos ${Math.round(v.p_ours * 100)} de cada 100; BetPlay supone ${Math.round(v.p_book * 100)}.\n` +
         `${r.pick.title} · Local/Empate/Visitante: ${probsTxt}\nToca para ver el análisis completo.`);
       const idx = { "1": 0, "X": 1, "2": 2 }[v.market];
       if (idx != null) g.btns[idx]?.classList.add("cj-value");
     } else {
       badge = makeBadge("no", "No apostar",
-        `Cuota Justa: ninguna cuota paga lo suficiente.\n${r.pick.title} · Local/Empate/Visitante: ${probsTxt}\nToca para ver el análisis completo.`);
+        `PitchAlpha: ninguna cuota paga lo suficiente.\n${r.pick.title} · Local/Empate/Visitante: ${probsTxt}\nToca para ver el análisis completo.`);
     }
     if (getComputedStyle(g.el).position === "static") g.el.style.position = "relative";
     badge.addEventListener("click", e => {
@@ -263,12 +263,12 @@
     ensurePanel();
     const shell = inner => `<style>${PANEL_CSS}</style>${inner}`;
     if (S.minimized && !d.loading) {
-      const label = d.ok && d.verdict ? (d.verdict.status === "apostar" ? `Apostar: <b>${esc(d.verdict.name.replace(/^Gana /, ""))}</b>` : "Sin valor: <b>no apostar</b>") : "Cuota Justa";
+      const label = d.ok && d.verdict ? (d.verdict.status === "apostar" ? `Apostar: <b>${esc(d.verdict.name.replace(/^Gana /, ""))}</b>` : "Sin valor: <b>no apostar</b>") : "PitchAlpha";
       root.innerHTML = shell(`<div class="pill" id="open"><span class="ball"></span>${label}</div>`);
       root.getElementById("open").onclick = () => { S.minimized = false; chrome.storage.local.set({ minimized: false }); renderPanel(d); };
       return;
     }
-    const head = `<div class="hd"><span class="ball"></span><span class="brand">Cuota <i>Justa</i></span><button class="x" id="min" title="Minimizar">–</button></div>`;
+    const head = `<div class="hd"><span class="ball"></span><span class="brand">Pitch<i>Alpha</i></span><button class="x" id="min" title="Minimizar">–</button></div>`;
     let body = "";
     if (d.loading) {
       body = `<div class="bd"><div class="eb">Analizando</div><div class="big">${esc(d.ev.home)} vs ${esc(d.ev.away)}</div><div class="sk"></div><div class="sk" style="width:70%"></div><div class="sk" style="width:85%"></div></div>`;
@@ -307,7 +307,7 @@
       }
       const btns = `<div class="btns"><button class="b pri" id="full">Análisis completo</button>${v.status === "apostar" ? `<button class="b sec" id="bet">Ya aposté</button>` : ""}</div>
         <div id="regbox"></div>
-        <p class="warn">La cuota marcada en verde en BetPlay es la que conviene. Cuota Justa no apuesta por ti; una apuesta con valor también se puede perder.</p>`;
+        <p class="warn">La cuota marcada en verde en BetPlay es la que conviene. PitchAlpha no apuesta por ti; una apuesta con valor también se puede perder.</p>`;
       body = `<div class="bd"><div class="teams"><div class="tm">${logo(d.home_logo)}${esc(d.home_name)}</div><span class="vs">VS</span><div class="tm">${logo(d.away_logo)}${esc(d.away_name)}</div></div>
         <div class="lg">${esc(d.league_name)}${d.ev?.start ? " · " + esc(d.ev.start) : ""}</div>${verdict}${probs}${lu}${btns}</div>`;
     }
@@ -339,7 +339,7 @@
     if (hintShown || isEventPage()) return;
     hintShown = true;
     ensurePanel();
-    root.innerHTML = `<style>${PANEL_CSS}</style><div class="pill" id="h"><span class="ball"></span>${esc(msg || "Cuota Justa sin conexión")}</div>`;
+    root.innerHTML = `<style>${PANEL_CSS}</style><div class="pill" id="h"><span class="ball"></span>${esc(msg || "PitchAlpha sin conexión")}</div>`;
     root.getElementById("h").onclick = () => { removePanel(); hintShown = false; };
   }
 
@@ -355,8 +355,8 @@
     running = true;
     try {
       if (!S.settings.enabled) { removePanel(); document.querySelectorAll(".cj-badge").forEach(b => b.remove()); return; }
-      try { await scanEvent(); } catch (e) { console.warn("[Cuota Justa]", e); }
-      try { await scanLists(); } catch (e) { console.warn("[Cuota Justa]", e); }
+      try { await scanEvent(); } catch (e) { console.warn("[PitchAlpha]", e); }
+      try { await scanLists(); } catch (e) { console.warn("[PitchAlpha]", e); }
     } finally {
       running = false;
       if (again) { again = false; schedule(); }

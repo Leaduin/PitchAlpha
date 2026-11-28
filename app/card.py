@@ -98,7 +98,7 @@ def render(home: str, away: str, home_logo: bytes | None, away_logo: bytes | Non
     if verdict:
         _center(d, W / 2, 420, verdict, _fit(d, verdict, 26, W - 80), ACCENT)
     else:
-        _center(d, W / 2, 425, "Cuota Justa · de cada 100 veces", _font(18), MUTED)
+        _center(d, W / 2, 425, "PitchAlpha · de cada 100 veces", _font(18), MUTED)
     out = io.BytesIO()
     img.save(out, "PNG", optimize=True)
     return out.getvalue()

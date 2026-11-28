@@ -1,6 +1,6 @@
 {
-  "name": "Cuota Justa",
-  "short_name": "Cuota Justa",
+  "name": "PitchAlpha",
+  "short_name": "PitchAlpha",
   "description": "Te dice, en palabras simples, si una cuota de BetPlay vale la pena y cuánto apostar.",
   "lang": "es-CO",
   "start_url": "/?source=pwa#analizar",

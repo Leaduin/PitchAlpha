@@ -60,8 +60,55 @@ def test_combinada_con_cuotas_respeta_tope():
 def test_solo_el_dueno_usa_el_bot(sent):
     t.handle_update({"message": {"chat": {"id": 7}, "text": "/start"}})
     assert db.get_setting("tg_owner") == "7"
-    t.handle_update({"message": {"chat": {"id": 8}, "text": "/resumen"}})
-    assert sent[-1][0] == 8 and "privado" in sent[-1][1]
+    t.handle_update({"message": {"chat": {"id": 8}, "from": {"first_name": "Ana", "username": "ana"},
+                                 "text": "/resumen"}})
+    to_ana = [m for m in sent if m[0] == 8]
+    to_owner = [m for m in sent if m[0] == "7"]
+    assert "le pedí acceso al dueño" in to_ana[-1][1]
+    btns = to_owner[-1][2][0]
+    assert "Ana" in to_owner[-1][1] and btns[0]["callback_data"] == "acc:8:ok"
+    # escribir otra vez no vuelve a molestar al dueño
+    n_owner = len(to_owner)
+    t.handle_update({"message": {"chat": {"id": 8}, "text": "hola"}})
+    assert len([m for m in sent if m[0] == "7"]) == n_owner
+
+
+def test_dueno_acepta_y_cada_uno_tiene_lo_suyo(sent, monkeypatch):
+    db.set_setting("tg_owner", "7")
+    monkeypatch.setattr(t, "welcome", lambda chat: None)
+    t.handle_update({"message": {"chat": {"id": 8}, "from": {"first_name": "Ana"}, "text": "/start"}})
+    t.handle_update({"callback_query": {"id": "q", "data": "acc:8:ok", "message": {"chat": {"id": 7}}}})
+    assert t._users()["8"]["status"] == "ok"
+    assert any(m[0] == "8" and "aprobó" in m[1] for m in sent)
+    # Ana fija su presupuesto y registra una apuesta: no toca lo del dueño
+    t.handle_update({"message": {"chat": {"id": 8}, "text": "/presupuesto 200.000"}})
+    t.handle_update({"message": {"chat": {"id": 7}, "text": "/presupuesto 900.000"}})
+    t._current.set("tg:8")
+    assert t.bankroll() == 200000
+    bid = db.add_bet("A vs B", "Gana A", 2.0, 10000, None, None, user_id="tg:8")
+    t._current.set(None)
+    assert t.bankroll() == 900000 and db.list_bets() == []
+    # el dueño no puede marcar la apuesta de Ana
+    t.handle_update({"callback_query": {"id": "q", "data": f"set:{bid}:ganada", "message": {"chat": {"id": 7}}}})
+    assert db.list_bets("tg:8")[0]["status"] == "pendiente"
+    # Ana sí, y el aviso le llega a ella
+    t.handle_update({"callback_query": {"id": "q", "data": f"set:{bid}:ganada", "message": {"chat": {"id": 8}}}})
+    assert db.list_bets("tg:8")[0]["status"] == "ganada"
+    # quitar acceso
+    t.handle_update({"callback_query": {"id": "q", "data": "rev:8", "message": {"chat": {"id": 7}}}})
+    assert t._users()["8"]["status"] == "no"
+
+
+def test_aviso_de_resultado_va_a_su_dueno(sent):
+    db.set_setting("tg_owner", "7")
+    mine = db.add_bet("Mía", "Gana A", 2.0, 1000, None, None)
+    ana = db.add_bet("De Ana", "Gana B", 3.0, 1000, None, None, user_id="tg:8")
+    t.notify_settled()  # quedan vigiladas
+    t._set_result(mine, "ganada")
+    t._set_result(ana, "perdida")
+    t.notify_settled()
+    assert any(m[0] == "7" and "Mía" in m[1] and "De Ana" not in m[1] for m in sent)
+    assert any(m[0] == "8" and "De Ana" in m[1] and "Mía" not in m[1] for m in sent)
 
 
 COUPON = {"id": "133", "clase": "Triple", "estado": "pendiente", "cuota_total": "3.12",
@@ -169,7 +216,7 @@ def test_start_muestra_hoy_con_ligas(sent, monkeypatch):
     monkeypatch.setattr(t, "_short", lambda lg, team: team)
     t.handle_update({"message": {"chat": {"id": 7}, "text": "/start"}})
     welcome_msg, menu = sent[0], sent[-1]
-    assert "Cuota Justa" in welcome_msg[1]
+    assert "PitchAlpha" in welcome_msg[1]
     assert "partido" in menu[1] and "liga" in menu[1]
     labels = [b["text"] for row in menu[2] for b in row]
     assert any(l.startswith("🇨🇴") and l.endswith("· 1") for l in labels)

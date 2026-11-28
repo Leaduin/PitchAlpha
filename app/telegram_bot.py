@@ -1,4 +1,4 @@
-"""Bot de Telegram de Cuota Justa.
+"""Bot de Telegram de PitchAlpha.
 
 Recomienda partidos y combinadas, explica el porque, lee pantallazos de BetPlay
 (cupones y cuotas) y lleva el registro de tus apuestas con aviso al terminar cada partido.
@@ -22,7 +22,15 @@ from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import requests
 
+import contextvars
+
 from app import betting, config, db, results, service, vision
+
+_current = contextvars.ContextVar("tg_user", default=None)  # None = dueño; "tg:<chat>" = persona aceptada
+
+
+def _uid() -> str | None:
+    return _current.get()
 
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()  # opcional: fija el dueño del bot
@@ -54,8 +62,12 @@ def esc(s) -> str:
     return html.escape(str(s or ""))
 
 
+def _bank_key() -> str:
+    return "tg_bankroll" if _uid() is None else f"tg_bankroll:{_uid()}"
+
+
 def bankroll() -> float:
-    return float(db.get_setting("tg_bankroll") or config.BANKROLL)
+    return float(db.get_setting(_bank_key()) or config.BANKROLL)
 
 
 def _put(data: dict) -> str:
@@ -138,7 +150,7 @@ def app_link() -> str:
 
 
 def app_button() -> list[dict]:
-    return [{"text": "🌐 Abrir Cuota Justa (web y celular)", "url": app_link()}]
+    return [{"text": "🌐 Abrir PitchAlpha (web y celular)", "url": app_link()}]
 
 
 def edit(chat_id, message_id, text: str, buttons: list[list[dict]] | None = None) -> None:
@@ -212,7 +224,7 @@ def analyze_fixture(lg: str, f: dict, bank: float, save: bool = False) -> dict |
     h, a = f["home"], f["away"]
     bp = _fresh_bp(lg, h, a)
     try:
-        an = service.analyze(lg, h, a, bp, bank, consensus=f.get("consensus") or None,
+        an = service.analyze(lg, h, a, bp, bank, user_id=_uid(), consensus=f.get("consensus") or None,
                              kickoff=f.get("date"), save=save)
     except Exception as e:  # noqa: BLE001
         print("[telegram] análisis falló:", lg, h, a, e)
@@ -395,7 +407,7 @@ def fmt_analysis(c: dict) -> str:
 # ------------------------------------------------------------- registro
 
 def _cupones() -> dict:
-    return db.get_setting("tg_cupones") or {}
+    return db.get_setting("tg_cupones" + ("" if _uid() is None else f":{_uid()}")) or {}
 
 
 def _set_result(bet_id: int, status: str, profit: float | None = None) -> None:
@@ -449,17 +461,18 @@ def register_coupon(cp: dict) -> dict:
     known = _cupones()
     bet_id = known.get(cid) if cid else None
     nuevo = False
-    if bet_id and not any(b["id"] == bet_id for b in db.list_bets()):
+    if bet_id and not any(b["id"] == bet_id for b in db.list_bets(_uid())):
         bet_id = None
     if not bet_id:
-        bet_id = db.add_bet(match[:300], market[:300], odds, stake, None, None, market_code="CUPON")
+        bet_id = db.add_bet(match[:300], market[:300], odds, stake, None, None, market_code="CUPON",
+                            user_id=_uid())
         nuevo = True
         if cid:
             known[cid] = bet_id
-            db.set_setting("tg_cupones", known)
+            db.set_setting("tg_cupones" + ("" if _uid() is None else f":{_uid()}"), known)
     db.set_setting(f"cupon:{bet_id}", {"legs": legs, "created": datetime.now(COL).isoformat()})
     status, profit = _final_status(cp)
-    bet = next(b for b in db.list_bets() if b["id"] == bet_id)
+    bet = next(b for b in db.list_bets(_uid()) if b["id"] == bet_id)
     if status and bet["status"] == "pendiente":
         _set_result(bet_id, status, profit)
     else:
@@ -497,7 +510,7 @@ def _leg_score(leg: dict, created: datetime) -> tuple[int, int] | None:
 def settle_coupons() -> int:
     """Liquida los cupones pendientes cuyas selecciones ya terminaron."""
     n = 0
-    for b in db.list_bets():
+    for b in db.all_bets():
         if b["status"] != "pendiente" or b.get("market_code") != "CUPON":
             continue
         info = db.get_setting(f"cupon:{b['id']}") or {}
@@ -547,14 +560,23 @@ def _why_line(b: dict) -> str:
     return f"\n   💡 <b>{esc(r['title'])}</b>" + (f"\n   {esc(why)}" if why else "")
 
 
+def _chat_for(user_id: str | None):
+    """Chat de Telegram dueño de una apuesta (None = dueño del bot; web = sin chat)."""
+    if user_id is None:
+        return _owner()
+    if str(user_id).startswith("tg:"):
+        return str(user_id)[3:]
+    return None
+
+
 def notify_settled() -> None:
-    owner = _owner()
-    if not owner:
-        return
     watch = set(db.get_setting("tg_watch") or [])
-    bets = db.list_bets()
-    msgs = []
-    for b in bets:
+    by_chat: dict[str, tuple[str | None, list[str]]] = {}
+    for b in db.all_bets():
+        chat = _chat_for(b.get("user_id"))
+        if not chat:
+            continue
+        msgs = by_chat.setdefault(str(chat), (b.get("user_id"), []))[1]
         if b["status"] == "pendiente":
             watch.add(b["id"])
         elif b["id"] in watch:
@@ -567,10 +589,11 @@ def notify_settled() -> None:
                         f"apostaste {money(b['stake'])} → {'+' if b['profit'] >= 0 else ''}{money(b['profit'])}{det}"
                         + _why_line(b))
     db.set_setting("tg_watch", sorted(watch))
-    if msgs:
-        st = db.stats()
-        send(owner, "<b>Resultados de tus apuestas</b>\n\n" + "\n\n".join(msgs) +
-             f"\n\nEste mes: {'+' if st['month_profit'] >= 0 else ''}{money(st['month_profit'])}")
+    for chat, (uid, msgs) in by_chat.items():
+        if msgs:
+            st = db.stats(uid)
+            send(chat, "<b>Resultados de tus apuestas</b>\n\n" + "\n\n".join(msgs) +
+                 f"\n\nEste mes: {'+' if st['month_profit'] >= 0 else ''}{money(st['month_profit'])}")
 
 
 def background_loop(run_results: bool) -> None:
@@ -587,7 +610,7 @@ def background_loop(run_results: bool) -> None:
 
 # ------------------------------------------------------------- comandos
 
-HELP = """<b>Cuota Justa · bot</b>
+HELP = """<b>PitchAlpha · bot</b>
 Te digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay a mano.
 
 Usa los botones de abajo: 📅 Hoy · 📆 Mañana · 🗓 Semana → eliges la liga → eliges el partido.
@@ -718,7 +741,7 @@ def cmd_combinada(chat, arg: str) -> None:
 
 
 def cmd_pendientes(chat, _arg: str = "") -> None:
-    pend = [b for b in db.list_bets() if b["status"] == "pendiente"]
+    pend = [b for b in db.list_bets(_uid()) if b["status"] == "pendiente"]
     if not pend:
         send(chat, "No tienes apuestas abiertas.")
         return
@@ -733,7 +756,7 @@ def cmd_pendientes(chat, _arg: str = "") -> None:
 
 
 def cmd_resumen(chat, _arg: str = "") -> None:
-    s = db.stats()
+    s = db.stats(_uid())
     if not s["total"]:
         send(chat, "Todavía no tienes apuestas registradas. Mándame un pantallazo de tu cupón para empezar.")
         return
@@ -753,7 +776,7 @@ def cmd_presupuesto(chat, arg: str) -> None:
     if not v or v < 10000:
         send(chat, f"Tu presupuesto es {money(bankroll())}. Para cambiarlo: <code>/presupuesto 500000</code>")
         return
-    db.set_setting("tg_bankroll", v)
+    db.set_setting(_bank_key(), v)
     send(chat, f"Listo: presupuesto {money(v)}. Una apuesta sencilla nunca pasará de {money(v * config.MAX_STAKE_PCT)} "
                f"y una combinada de {money(v * COMBO_CAP)}.")
 
@@ -765,7 +788,11 @@ def handle_photo(chat, msg: dict) -> None:
     if not img:
         send(chat, "No pude descargar la imagen. Intenta de nuevo.")
         return
-    data = vision.read_screenshot(img)
+    ok, key, why = _ai_key("vision")
+    if not ok:
+        send(chat, why)
+        return
+    data = vision.read_screenshot(img, api_key=key)
     if data.get("error"):
         send(chat, esc(data["error"]))
         return
@@ -833,6 +860,13 @@ def handle_callback(cq: dict) -> None:
         return open_match(chat, day, int(idx), int(n))
     if kind == "cb":
         return cmd_combinada(chat, rest)
+    if kind == "acc":
+        return handle_access(chat, rest)
+    if kind == "rev":
+        return revoke_user(chat, rest)
+    if kind in ("set", "del") and not any(b["id"] == int(rest.split(":")[0]) for b in db.list_bets(_uid())):
+        send(chat, "Esa apuesta no es tuya o ya no existe.")
+        return
     if kind == "set":
         bid, status = rest.split(":")
         try:
@@ -843,7 +877,7 @@ def handle_callback(cq: dict) -> None:
             send(chat, "Esa apuesta ya no existe.")
         return
     if kind == "del":
-        db.delete(int(rest))
+        db.delete(int(rest), _uid())
         send(chat, "Apuesta borrada.")
         return
     ctx = _get(rest)
@@ -858,7 +892,11 @@ def handle_callback(cq: dict) -> None:
         if not c:
             send(chat, "No pude analizar ese partido ahora. Intenta en un momento.")
             return
-        ex = service.explain(c["analysis"])
+        ok, key, why = _ai_key("explain")
+        if not ok:
+            send(chat, why)
+            return
+        ex = service.explain(c["analysis"], api_key=key)
         if ex.get("error"):
             send(chat, esc(ex["error"]))
             return
@@ -872,7 +910,7 @@ def handle_callback(cq: dict) -> None:
         send(chat, "\n".join(txt))
     elif kind == "bet":
         bid = db.add_bet(ctx["match"], ctx["market"], ctx["odds"], ctx["stake"], ctx["p"], ctx["edge"],
-                         ctx["code"], ctx["pid"])
+                         ctx["code"], ctx["pid"], user_id=_uid())
         _watch(bid)
         send(chat, f"📝 Registrada: {esc(ctx['market'])} @ {ctx['odds']} por {money(ctx['stake'])}. "
                    "Te aviso cuando termine.")
@@ -998,7 +1036,7 @@ def open_match(chat, day: str, idx: int, n: int) -> None:
 
 
 def welcome(chat) -> None:
-    send(chat, "⚽ <b>Cuota Justa</b>\nTe digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay "
+    send(chat, "⚽ <b>PitchAlpha</b>\nTe digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay "
                "a mano.\n\n📸 También puedes mandarme un <b>pantallazo</b> de BetPlay (tu cupón o las cuotas).\n"
                f"🌐 La app en la web y el celular: {app_link()}\n"
                "<i>+18 · Apuesta solo lo que puedas perder.</i>", keyboard=KEYBOARD)
@@ -1040,30 +1078,140 @@ COMMANDS = {"hoy": cmd_hoy, "manana": cmd_manana, "semana": cmd_semana, "partido
             "resumen": cmd_resumen, "presupuesto": cmd_presupuesto}
 
 
-def _authorized(chat_id, text: str) -> bool:
+def _users() -> dict:
+    return db.get_setting("tg_users") or {}
+
+
+def _save_users(u: dict) -> None:
+    db.set_setting("tg_users", u)
+
+
+def _ai_key(kind: str) -> tuple[bool, str | None, str]:
+    """El dueño usa la clave del servidor sin límite; las personas aceptadas tienen cupo diario."""
+    if _uid() is None:
+        return True, None, ""
+    from fastapi import HTTPException
+
+    from app import quota
+    from app.auth import User
+    try:
+        return True, quota.key_for(User(id=_uid()), kind), ""
+    except HTTPException as e:
+        d = e.detail if isinstance(e.detail, dict) else {"message": str(e.detail)}
+        return False, None, "⏳ " + esc(d.get("message", "Llegaste al límite de hoy.")) + \
+            f"\nPuedes pegar tu propia clave gratis en la app: {app_link()} (menú de tu cuenta → Tu IA)."
+
+
+def _authorized(chat_id, text: str, who: dict | None = None) -> bool:
+    """Dueño o persona aceptada. Si es alguien nuevo, le pide acceso al dueño."""
     owner = _owner()
-    if owner:
-        return str(chat_id) == str(owner)
-    if text.startswith("/start"):  # el primero que escribe /start queda como dueño
-        db.set_setting("tg_owner", str(chat_id))
+    if not owner:
+        if text.startswith("/start"):  # el primero que escribe /start queda como dueño
+            db.set_setting("tg_owner", str(chat_id))
+            return True
+        return False
+    if str(chat_id) == str(owner):
+        _current.set(None)
         return True
+    u = _users().get(str(chat_id))
+    if u and u.get("status") == "ok":
+        _current.set(f"tg:{chat_id}")
+        return True
+    request_access(chat_id, who or {}, u)
     return False
+
+
+def request_access(chat_id, who: dict, prev: dict | None) -> None:
+    name = " ".join(x for x in (who.get("first_name"), who.get("last_name")) if x) or "Alguien"
+    user = who.get("username")
+    if prev and prev.get("status") == "no":
+        send(chat_id, "El dueño de este bot no aprobó tu acceso. 🙏")
+        return
+    if prev and prev.get("status") == "pendiente":
+        send(chat_id, "⏳ Tu solicitud ya está con el dueño. Te aviso apenas la apruebe.")
+        return
+    u = _users()
+    u[str(chat_id)] = {"name": name, "username": user, "status": "pendiente",
+                       "since": datetime.now(COL).isoformat(timespec="minutes")}
+    _save_users(u)
+    send(chat_id, f"👋 Hola {esc(name)}. Este bot es privado: le pedí acceso al dueño y te aviso apenas lo apruebe.\n"
+                  "<i>Es solo para mayores de 18. Apuesta solo lo que puedas perder.</i>")
+    send(_owner(), f"🔔 <b>{esc(name)}</b>" + (f" (@{esc(user)})" if user else "") +
+         " quiere usar tu bot.\nTendrá su propio presupuesto y apuestas, y un cupo diario de IA.",
+         [[{"text": "✅ Aceptar", "callback_data": f"acc:{chat_id}:ok"},
+           {"text": "❌ Rechazar", "callback_data": f"acc:{chat_id}:no"}]])
+
+
+def handle_access(owner_chat, rest: str) -> None:
+    if _uid() is not None:
+        return
+    target, decision = rest.split(":")
+    u = _users()
+    info = u.get(target)
+    if not info:
+        send(owner_chat, "Esa solicitud ya no existe.")
+        return
+    info["status"] = "ok" if decision == "ok" else "no"
+    _save_users(u)
+    if decision == "ok":
+        send(owner_chat, f"✅ Listo, {esc(info['name'])} ya puede usar el bot. Lo quitas cuando quieras con /usuarios.")
+        token = _current.set(f"tg:{target}")
+        try:
+            send(target, "🎉 ¡El dueño aprobó tu acceso!", keyboard=KEYBOARD)
+            welcome(target)
+        finally:
+            _current.reset(token)
+    else:
+        send(owner_chat, f"Rechazaste a {esc(info['name'])}.")
+        send(target, "El dueño de este bot no aprobó tu acceso. 🙏")
+
+
+def cmd_usuarios(chat, _arg: str = "") -> None:
+    if _uid() is not None:
+        send(chat, "Solo el dueño del bot puede ver esto.")
+        return
+    u = {k: v for k, v in _users().items() if v.get("status") in ("ok", "pendiente")}
+    if not u:
+        send(chat, "Nadie más usa tu bot todavía. Comparte el enlace del bot: cuando alguien le escriba, "
+                   "te llega la solicitud para aceptarlo.")
+        return
+    for cid, info in u.items():
+        label = "✅ con acceso" if info["status"] == "ok" else "⏳ pendiente"
+        btns = [[{"text": "🚫 Quitar acceso", "callback_data": f"rev:{cid}"}]] if info["status"] == "ok" else \
+            [[{"text": "✅ Aceptar", "callback_data": f"acc:{cid}:ok"}, {"text": "❌ Rechazar", "callback_data": f"acc:{cid}:no"}]]
+        send(chat, f"👤 <b>{esc(info['name'])}</b>" + (f" (@{esc(info['username'])})" if info.get("username") else "")
+             + f" · {label}", btns)
+
+
+COMMANDS["usuarios"] = cmd_usuarios
+
+
+def revoke_user(owner_chat, target: str) -> None:
+    if _uid() is not None:
+        return
+    u = _users()
+    if target in u:
+        u[target]["status"] = "no"
+        _save_users(u)
+        send(owner_chat, f"🚫 Quitaste el acceso a {esc(u[target]['name'])}.")
+        send(target, "El dueño de este bot quitó tu acceso.")
 
 
 def handle_update(upd: dict) -> None:
     try:
         if "callback_query" in upd:
             cq = upd["callback_query"]
-            if _authorized(cq["message"]["chat"]["id"], ""):
+            if _authorized(cq["message"]["chat"]["id"], "", cq.get("from")):
                 handle_callback(cq)
+            else:
+                _api("answerCallbackQuery", callback_query_id=cq["id"])
             return
         msg = upd.get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
         if not chat:
             return
         text = (msg.get("text") or msg.get("caption") or "").strip()
-        if not _authorized(chat, text):
-            send(chat, "Este bot es privado.")
+        if not _authorized(chat, text, msg.get("from")):
             return
         if msg.get("photo"):
             handle_photo(chat, msg)
@@ -1112,6 +1260,7 @@ BOT_COMMANDS = [
     {"command": "pendientes", "description": "Apuestas abiertas"},
     {"command": "resumen", "description": "Cuánto llevas ganado o perdido"},
     {"command": "presupuesto", "description": "Cambiar tu presupuesto"},
+    {"command": "usuarios", "description": "Quién usa tu bot (solo el dueño)"},
     {"command": "ayuda", "description": "Cómo usar el bot"},
 ]
 ALLOWED_UPDATES = ["message", "callback_query"]
@@ -1166,6 +1315,13 @@ def poll_forever() -> None:
 
 def setup_menu_button() -> None:
     _api("setChatMenuButton", menu_button={"type": "web_app", "text": "App", "web_app": {"url": app_link()}})
+    # Nombre y descripción que ve quien abre el bot (el @usuario no cambia)
+    _api("setMyName", name="PitchAlpha")
+    _api("setMyShortDescription", short_description="⚽ A quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay. +18")
+    _api("setMyDescription", description=(
+        "PitchAlpha analiza estadísticas, rendimiento e historial de cada partido y te dice si una cuota de "
+        "BetPlay vale la pena y cuánto apostar. No se conecta a tu cuenta: tú apuestas a mano. "
+        "Escribe /start para pedir acceso. Solo mayores de 18. Apuesta solo lo que puedas perder."))
 
 
 def setup_webhook(base: str) -> bool:

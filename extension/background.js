@@ -1,4 +1,4 @@
-// Puente entre BetPlay y la app Cuota Justa (en tu computador o publicada en la nube).
+// Puente entre BetPlay y la app PitchAlpha (en tu computador o publicada en la nube).
 // Solo habla con la dirección que configuraste en el popup. Nunca envía nada a BetPlay.
 const DEFAULTS = { server: "http://localhost:8000", bankroll: 500000, showList: true, enabled: true };
 
@@ -15,9 +15,9 @@ async function serverBase() {
   if (/^https:\/\/[^/]+$/.test(base)) {
     const ok = await chrome.permissions.contains({ origins: [base + "/*"] });
     if (ok) return base;
-    throw new Error("Falta permitir la dirección de Cuota Justa: ábrela en el ícono del balón y pulsa Conectar.");
+    throw new Error("Falta permitir la dirección de PitchAlpha: ábrela en el ícono del balón y pulsa Conectar.");
   }
-  throw new Error("La dirección de Cuota Justa debe ser http://localhost:PUERTO o https://...");
+  throw new Error("La dirección de PitchAlpha debe ser http://localhost:PUERTO o https://...");
 }
 
 // ------------------------------------------------------------ sesión (Supabase, solo Google)
@@ -29,7 +29,7 @@ async function getSession() {
 async function supabaseInfo(base) {
   const r = await fetch(base + "/api/status");
   const s = await r.json();
-  if (!s.auth_enabled || !s.supabase_url) throw new Error("Este servidor de Cuota Justa no tiene cuentas activadas.");
+  if (!s.auth_enabled || !s.supabase_url) throw new Error("Este servidor de PitchAlpha no tiene cuentas activadas.");
   return { url: s.supabase_url.replace(/\/+$/, ""), anon: s.supabase_anon_key };
 }
 
@@ -103,7 +103,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse(res);
     } catch (e) {
       const offline = e instanceof TypeError; // fetch falló: servidor apagado
-      sendResponse({ ok: false, offline, error: offline ? "No encuentro Cuota Justa. Ábrela con iniciar.bat (o revisa la dirección en el ícono del balón) y recarga BetPlay." : String(e.message || e) });
+      sendResponse({ ok: false, offline, error: offline ? "No encuentro PitchAlpha. Ábrela con iniciar.bat (o revisa la dirección en el ícono del balón) y recarga BetPlay." : String(e.message || e) });
     }
   })();
   return true; // respuesta asíncrona

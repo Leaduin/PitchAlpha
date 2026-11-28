@@ -9,7 +9,7 @@ async function check() {
   const r = await send({ path: "/api/status" });
   status = r.ok ? r.data : null;
   $("dot").className = "dot " + (r.ok ? "on" : "off");
-  $("stx").textContent = r.ok ? `Conectada a Cuota Justa${status.auth_enabled ? "" : " (sin cuentas, modo local)"}` : (r.error || "Cuota Justa no está abierta. Ábrela con iniciar.bat.");
+  $("stx").textContent = r.ok ? `Conectada a PitchAlpha${status.auth_enabled ? "" : " (sin cuentas, modo local)"}` : (r.error || "PitchAlpha no está abierta. Ábrela con iniciar.bat.");
   renderAccount();
 }
 

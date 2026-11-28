@@ -17,6 +17,24 @@ from app.auth import CurrentUser, RequiredUser, uid
 from app.data import api_football, espn
 
 
+def _keep_awake() -> None:
+    """Render gratis duerme el servidor tras 15 min sin visitas y el bot tarda en responder.
+    Cada 8 min el servidor se visita a sí mismo por su dirección pública (además del cron de GitHub,
+    que a veces llega tarde) y de paso liquida cupones y manda avisos del bot."""
+    import time
+
+    import requests
+    url = os.environ["RENDER_EXTERNAL_URL"].rstrip("/")
+    while True:
+        time.sleep(8 * 60)
+        try:
+            requests.get(f"{url}/api/health", timeout=30)
+            results.settle_pending()
+            telegram_bot.cron_tick()
+        except Exception as e:  # noqa: BLE001
+            print("[despierto] falló:", e)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     with db.conn():
@@ -26,12 +44,15 @@ async def lifespan(_app):
     if os.getenv("PREWARM", "1") != "0" and not os.getenv("PYTEST_CURRENT_TEST"):
         import threading
         threading.Thread(target=service.prewarm, daemon=True, name="precalentar").start()
+    if os.getenv("RENDER_EXTERNAL_URL") and os.getenv("KEEP_AWAKE", "1") != "0":
+        import threading
+        threading.Thread(target=_keep_awake, daemon=True, name="despierto").start()
     # Bot de Telegram (solo si TELEGRAM_BOT_TOKEN existe). En la nube el cron hace las revisiones.
     telegram_bot.start(background=not config.DISABLE_BACKGROUND)
     yield
 
 
-app = FastAPI(title="Cuota Justa", lifespan=lifespan)
+app = FastAPI(title="PitchAlpha", lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

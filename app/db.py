@@ -222,6 +222,12 @@ def list_bets(user_id: str | None = None) -> list[dict]:
         return [dict(r) for r in c.execute(f"SELECT * FROM bets{where} ORDER BY id DESC", params)]
 
 
+def all_bets() -> list[dict]:
+    """Apuestas de todos (liquidación automática y avisos del bot a cada persona)."""
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM bets ORDER BY id DESC")]
+
+
 def pending_bets_for(prediction_id: int) -> list[dict]:
     with conn() as c:
         return [dict(r) for r in c.execute(

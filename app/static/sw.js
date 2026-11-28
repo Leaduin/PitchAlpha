@@ -1,7 +1,7 @@
-// Service worker de Cuota Justa (PWA).
+// Service worker de PitchAlpha (PWA).
 // Guarda solo la "cáscara" (página, manifest, íconos, fuentes). Nunca guarda /api/*:
 // las cuotas y veredictos siempre vienen frescos del servidor.
-const VERSION = "cj-v2";
+const VERSION = "cj-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/static/icons/icon-192.png", "/static/icons/icon-512.png"];
 
 self.addEventListener("install", e => {
