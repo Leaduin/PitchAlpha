@@ -5,13 +5,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import backtest, config, db, llm, results, service
+from app import backtest, config, db, llm, results, service, telegram_bot
 from app.auth import CurrentUser, RequiredUser, uid
 from app.data import api_football, espn
 
@@ -22,8 +22,8 @@ async def lifespan(_app):
         pass  # crea o migra el esquema al arrancar
     if not config.DISABLE_BACKGROUND:
         results.start_background(10)  # trae resultados reales cada 10 minutos
-        from app import telegram_bot
-        telegram_bot.start()  # solo si TELEGRAM_BOT_TOKEN esta en .env
+    # Bot de Telegram (solo si TELEGRAM_BOT_TOKEN existe). En la nube el cron hace las revisiones.
+    telegram_bot.start(background=not config.DISABLE_BACKGROUND)
     yield
 
 
@@ -200,7 +200,24 @@ def results_refresh(user: CurrentUser, x_cron_token: Annotated[str | None, Heade
     """La llama el boton de la web, el hilo interno o el cron de GitHub Actions (con token)."""
     if config.auth_enabled() and user is None and not (config.CRON_TOKEN and x_cron_token == config.CRON_TOKEN):
         raise HTTPException(401, "Entra con Google o usa el token del cron")
-    return _wrap(results.settle_pending)
+    out = _wrap(results.settle_pending)
+    try:
+        out["telegram"] = telegram_bot.cron_tick()  # cupones del bot y avisos de resultados
+    except Exception as e:  # noqa: BLE001 - el bot nunca tumba la liquidacion
+        out["telegram"] = {"error": str(e)}
+    return out
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(request: Request,
+                           x_telegram_bot_api_secret_token: Annotated[str | None, Header()] = None):
+    """Telegram llama aqui con cada mensaje (modo nube). Responde al instante y procesa aparte."""
+    import hmac
+    if not telegram_bot.enabled() or not hmac.compare_digest(
+            x_telegram_bot_api_secret_token or "", telegram_bot.webhook_secret()):
+        raise HTTPException(403, "No autorizado")
+    telegram_bot.submit(await request.json())
+    return {"ok": True}
 
 
 @app.delete("/api/predictions/{pred_id}")

@@ -26,3 +26,7 @@ services:
         sync: false
       - key: CRON_TOKEN
         generateValue: true
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false         # token de @BotFather (el bot se conecta solo por webhook)
+      - key: TELEGRAM_CHAT_ID
+        sync: false         # tu chat de Telegram: solo tu puedes usar el bot

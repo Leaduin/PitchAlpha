@@ -1,5 +1,6 @@
-# Cada 20 minutos le pide al servidor publicado que busque marcadores y liquide apuestas.
-# Tambien evita que el servidor gratis se duerma por inactividad.
+# Cada 10 minutos le pide al servidor publicado que busque marcadores y liquide apuestas.
+# Tambien evita que el servidor gratis se duerma (Render duerme a los 15 min) y
+# manda los avisos de resultados del bot de Telegram.
 # Secrets necesarios en GitHub (Settings > Secrets and variables > Actions):
 #   APP_URL    -> https://tu-app.hf.space  o  https://cuota-justa.onrender.com
 #   CRON_TOKEN -> el mismo valor que CRON_TOKEN en el servidor
@@ -7,7 +8,7 @@ name: Resultados reales
 
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 jobs:

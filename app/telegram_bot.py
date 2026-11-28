@@ -61,10 +61,23 @@ def bankroll() -> float:
 def _put(data: dict) -> str:
     key = uuid.uuid4().hex[:10]
     _ctx[key] = data
-    if len(_ctx) > 500:
+    if len(_ctx) > 300:
         for k in list(_ctx)[:100]:
             _ctx.pop(k, None)
+    try:
+        db.set_setting(f"btn:{key}", data)
+    except Exception:  # noqa: BLE001 - si no se puede guardar, queda en memoria
+        pass
     return key
+
+
+def _get(key: str) -> dict | None:
+    if key in _ctx:
+        return _ctx[key]
+    try:
+        return db.get_setting(f"btn:{key}")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def local_time(iso: str | None) -> str:
@@ -574,7 +587,8 @@ def cmd_partido(chat, arg: str) -> None:
     if not c:
         send(chat, "No pude analizar ese partido ahora. Intenta en un momento.")
         return
-    buttons = [[{"text": "🧠 Explicar con IA", "callback_data": "ia:" + _put({"c": c})}]]
+    buttons = [[{"text": "🧠 Explicar con IA", "callback_data": "ia:" + _put(
+        {"lg": lg, "f": {k: f.get(k) for k in ("home", "away", "date", "consensus")}})}]]
     v = c["verdict"]
     if v.get("status") == "apostar":
         buttons.append([{"text": f"✅ Ya aposté {money(v['stake'])}", "callback_data": "bet:" + _put({
@@ -598,7 +612,9 @@ def cmd_combinada(chat, arg: str) -> None:
     cb = build_combo(candidates(MAX_HOURS), n)
     buttons = None
     if cb and cb["stake"]:
-        buttons = [[{"text": f"✅ Ya aposté {money(cb['stake'])}", "callback_data": "combo:" + _put({"cb": cb})}]]
+        buttons = [[{"text": f"✅ Ya aposté {money(cb['stake'])}", "callback_data": "combo:" + _put({"cb": {
+            "total": cb["total"], "stake": cb["stake"],
+            "legs": [{k: c[k] for k in ("hn", "an", "pick", "pick_name", "bp")} for c in cb["legs"]]}})}]]
     send(chat, fmt_combo(cb, n), buttons)
 
 
@@ -720,13 +736,16 @@ def handle_callback(cq: dict) -> None:
         db.delete(int(rest))
         send(chat, "Apuesta borrada.")
         return
-    ctx = _ctx.get(rest)
+    ctx = _get(rest)
     if not ctx:
         send(chat, "Ese botón ya expiró. Vuelve a pedir el análisis.")
         return
     if kind == "ia":
         _typing(chat)
-        c = ctx["c"]
+        c = analyze_fixture(ctx["lg"], ctx["f"], bankroll())
+        if not c:
+            send(chat, "No pude analizar ese partido ahora. Intenta en un momento.")
+            return
         ex = service.explain(c["analysis"])
         if ex.get("error"):
             send(chat, esc(ex["error"]))
@@ -811,19 +830,50 @@ def handle_update(upd: dict) -> None:
             pass
 
 
+BOT_COMMANDS = [
+    {"command": "hoy", "description": "Partidos de hoy y mañana"},
+    {"command": "partido", "description": "Analizar un partido: Nacional vs Millonarios"},
+    {"command": "combinada", "description": "Combinada más probable (2 a 4)"},
+    {"command": "pendientes", "description": "Apuestas abiertas"},
+    {"command": "resumen", "description": "Cuánto llevas ganado o perdido"},
+    {"command": "presupuesto", "description": "Cambiar tu presupuesto"},
+    {"command": "ayuda", "description": "Cómo usar el bot"},
+]
+ALLOWED_UPDATES = ["message", "callback_query"]
+
+
+def public_url() -> str:
+    """Direccion publica del servidor (en la nube). Vacia = modo local con sondeo."""
+    url = os.getenv("TELEGRAM_WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or (
+        f"https://{os.environ['SPACE_HOST']}" if os.getenv("SPACE_HOST") else "")
+    return url.rstrip("/")
+
+
+def webhook_secret() -> str:
+    """Secreto que Telegram manda en cada llamada; sale del token, sin otra variable."""
+    import hashlib
+    return hashlib.sha256(f"cuota-justa:{TOKEN}".encode()).hexdigest()[:48]
+
+
+def cron_tick() -> dict:
+    """Lo llama el cron de la nube: liquida cupones y manda los avisos pendientes."""
+    if not enabled():
+        return {"telegram": False}
+    n = settle_coupons()
+    notify_settled()
+    return {"telegram": True, "cupones_liquidados": n}
+
+
 def poll_forever() -> None:
-    _api("setMyCommands", commands=[
-        {"command": "hoy", "description": "Partidos de hoy y mañana"},
-        {"command": "partido", "description": "Analizar un partido: Nacional vs Millonarios"},
-        {"command": "combinada", "description": "Combinada más probable (2 a 4)"},
-        {"command": "pendientes", "description": "Apuestas abiertas"},
-        {"command": "resumen", "description": "Cuánto llevas ganado o perdido"},
-        {"command": "presupuesto", "description": "Cambiar tu presupuesto"},
-        {"command": "ayuda", "description": "Cómo usar el bot"},
-    ])
+    info = _api("getWebhookInfo").get("result") or {}
+    if info.get("url"):
+        print("[telegram] el bot está publicado en la nube (", info["url"].split("/api/")[0],
+              "); en este PC no se activa para no quitarle los mensajes")
+        return
+    _api("setMyCommands", commands=BOT_COMMANDS)
     offset = None
     while True:
-        r = _api("getUpdates", timeout=50, offset=offset, allowed_updates=["message", "callback_query"])
+        r = _api("getUpdates", timeout=50, offset=offset, allowed_updates=ALLOWED_UPDATES)
         if not r.get("ok"):
             if r.get("error_code") == 409:
                 print("[telegram] otro proceso ya está usando este bot; reintento en 60 s")
@@ -839,16 +889,35 @@ def poll_forever() -> None:
             _pool.submit(handle_update, upd)
 
 
-def start(run_results: bool = False) -> bool:
-    """Arranca el bot en hilos de fondo (una sola vez por proceso)."""
+def setup_webhook(base: str) -> bool:
+    r = _api("setWebhook", url=f"{base}/api/telegram/webhook", secret_token=webhook_secret(),
+             allowed_updates=ALLOWED_UPDATES, drop_pending_updates=False, max_connections=10)
+    _api("setMyCommands", commands=BOT_COMMANDS)
+    print("[telegram] webhook", "listo" if r.get("ok") else f"falló: {r.get('description')}")
+    return bool(r.get("ok"))
+
+
+def start(run_results: bool = False, background: bool = True) -> bool:
+    """Arranca el bot una sola vez por proceso. En la nube usa webhook (Telegram despierta
+    al servidor); en el PC sondea a Telegram y revisa resultados cada 10 minutos."""
     global _started
     if not enabled() or _started:
         return False
     _started = True
+    base = public_url()
+    if base:
+        threading.Thread(target=setup_webhook, args=(base,), daemon=True, name="telegram-webhook").start()
+        print("[telegram] bot activo (webhook)")
+        return True
     threading.Thread(target=poll_forever, daemon=True, name="telegram-poll").start()
-    threading.Thread(target=background_loop, args=(run_results,), daemon=True, name="telegram-avisos").start()
+    if background:
+        threading.Thread(target=background_loop, args=(run_results,), daemon=True, name="telegram-avisos").start()
     print("[telegram] bot activo")
     return True
+
+
+def submit(upd: dict) -> None:
+    _pool.submit(handle_update, upd)
 
 
 if __name__ == "__main__":

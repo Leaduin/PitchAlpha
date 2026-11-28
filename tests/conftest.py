@@ -13,7 +13,8 @@ _tmp.mkdir(exist_ok=True)
 os.environ["DB_PATH"] = str(_tmp / "test.db")
 os.environ["DISABLE_BACKGROUND"] = "1"
 for k in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_JWT_SECRET", "DATABASE_URL",
-          "LLM_API_KEY", "API_FOOTBALL_KEY", "ALLOWED_ORIGINS", "CRON_TOKEN"):
+          "LLM_API_KEY", "API_FOOTBALL_KEY", "ALLOWED_ORIGINS", "CRON_TOKEN",
+          "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_WEBHOOK_URL", "RENDER_EXTERNAL_URL", "SPACE_HOST"):
     os.environ[k] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402

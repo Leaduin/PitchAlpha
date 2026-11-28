@@ -118,3 +118,40 @@ def test_botones_marcar_y_presupuesto(sent):
     assert db.list_bets()[0]["profit"] == 10000
     t.handle_update({"message": {"chat": {"id": 7}, "text": "/presupuesto 800.000"}})
     assert t.bankroll() == 800000
+
+
+def test_webhook_exige_secreto(client, monkeypatch):
+    monkeypatch.setattr(t, "TOKEN", "123:abc")
+    got = []
+    monkeypatch.setattr(t, "submit", lambda upd: got.append(upd))
+    assert client.post("/api/telegram/webhook", json={"update_id": 1}).status_code == 403
+    r = client.post("/api/telegram/webhook", json={"update_id": 1},
+                    headers={"X-Telegram-Bot-Api-Secret-Token": "otro"})
+    assert r.status_code == 403 and not got
+    r = client.post("/api/telegram/webhook", json={"update_id": 2},
+                    headers={"X-Telegram-Bot-Api-Secret-Token": t.webhook_secret()})
+    assert r.status_code == 200 and got == [{"update_id": 2}]
+
+
+def test_webhook_apagado_sin_token(client):
+    assert client.post("/api/telegram/webhook", json={}).status_code == 403
+
+
+def test_url_publica(monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://cuota-justa.onrender.com/")
+    assert t.public_url() == "https://cuota-justa.onrender.com"
+    monkeypatch.delenv("RENDER_EXTERNAL_URL")
+    assert t.public_url() == ""
+
+
+def test_botones_sobreviven_reinicio(sent):
+    key = t._put({"match": "A vs B"})
+    t._ctx.clear()  # el servidor gratis se durmio
+    assert t._get(key) == {"match": "A vs B"}
+
+
+def test_cron_liquida_y_avisa(client, sent, monkeypatch):
+    monkeypatch.setattr(t, "TOKEN", "123:abc")
+    monkeypatch.setattr(t.results, "settle_pending", lambda: {"settled": 0})
+    r = client.post("/api/results/refresh")
+    assert r.status_code == 200 and r.json()["telegram"]["telegram"] is True
