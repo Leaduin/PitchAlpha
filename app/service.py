@@ -118,16 +118,28 @@ def prewarm(sleep_between: float = 1.0) -> None:
         time.sleep(sleep_between)
 
 
+_week_locks: dict[str, "threading.Lock"] = {}
+
+
 def _week_cached(league_key: str) -> list:
+    """Partidos de la liga con caché de 10 min. Si otro hilo ya los está calculando (p. ej. el
+    precalentado al arrancar), espera ese resultado en vez de calcularlos dos veces."""
+    import threading
     hit = _week_cache.get(league_key)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
-    try:
-        w = week(league_key)
-    except Exception:  # noqa: BLE001
-        w = []
-    _week_cache[league_key] = (time.time(), w)
-    return w
+    lock = _week_locks.setdefault(league_key, threading.Lock())
+    with lock:
+        hit = _week_cache.get(league_key)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        try:
+            w = week(league_key)
+        except Exception as e:  # noqa: BLE001 - un fallo no se guarda como "sin partidos"
+            print(f"[semana] {league_key} falló: {e}")
+            return hit[1] if hit else []
+        _week_cache[league_key] = (time.time(), w)
+        return w
 
 
 def _espn_logo(path: str | None) -> str | None:
