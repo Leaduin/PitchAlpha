@@ -104,12 +104,30 @@ def _api(method: str, **params):
         return {"ok": False}
 
 
-def send(chat_id, text: str, buttons: list[list[dict]] | None = None) -> None:
+def send(chat_id, text: str, buttons: list[list[dict]] | None = None, keyboard: list[list[str]] | None = None,
+         preview_url: str | None = None) -> None:
+    """buttons: botones bajo el mensaje. keyboard: teclado fijo de abajo. preview_url: imagen arriba (escudo)."""
     for n, part in enumerate(chunks := split_message(text)):
-        params = {"chat_id": chat_id, "text": part, "parse_mode": "HTML", "disable_web_page_preview": True}
-        if buttons and n == len(chunks) - 1:
-            params["reply_markup"] = {"inline_keyboard": buttons}
+        params = {"chat_id": chat_id, "text": part, "parse_mode": "HTML"}
+        if preview_url and n == 0:
+            params["link_preview_options"] = {"url": preview_url, "prefer_small_media": True, "show_above_text": True}
+        else:
+            params["link_preview_options"] = {"is_disabled": True}
+        if n == len(chunks) - 1:
+            if buttons:
+                params["reply_markup"] = {"inline_keyboard": buttons}
+            elif keyboard:
+                params["reply_markup"] = {"keyboard": [[{"text": t} for t in row] for row in keyboard],
+                                          "resize_keyboard": True, "is_persistent": True}
         _api("sendMessage", **params)
+
+
+def edit(chat_id, message_id, text: str, buttons: list[list[dict]] | None = None) -> None:
+    """Cambia un mensaje del bot en el sitio (para navegar menús sin llenar el chat)."""
+    r = _api("editMessageText", chat_id=chat_id, message_id=message_id, text=text[:4000], parse_mode="HTML",
+             link_preview_options={"is_disabled": True}, reply_markup={"inline_keyboard": buttons or []})
+    if not r.get("ok") and "not modified" not in str(r.get("description", "")):
+        send(chat_id, text, buttons)
 
 
 def split_message(text: str, limit: int = 3800) -> list[str]:
@@ -329,7 +347,7 @@ def fmt_analysis(c: dict) -> str:
     else:
         out += [f"👉 Lo más probable: <b>{esc(c['pick_name'])}</b> ({c100(c['pick_p'])} de 100).",
                 f"Vale la pena si BetPlay paga <b>{odd(min_odds(c['pick_p']))}</b> o más.",
-                "Escríbeme las cuotas (ej. <code>/partido A vs B 2.10 3.20 3.40</code>) o mándame un pantallazo."]
+                "Toca <b>✍️ Poner cuotas</b> y escríbelas, o mándame un pantallazo de BetPlay."]
     out += ["", "<b>Cómo lo vemos (de cada 100)</b>",
             f"Gana {esc(c['hn'])}: {c100(pr['1'])} · Empate: {c100(pr['X'])} · Gana {esc(c['an'])}: {c100(pr['2'])}"]
     mk = an["prediction"]["markets"]
@@ -553,7 +571,9 @@ def background_loop(run_results: bool) -> None:
 HELP = """<b>Cuota Justa · bot</b>
 Te digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay a mano.
 
-/hoy — partidos de hoy y mañana con lo más probable
+Usa los botones de abajo: 📅 Hoy · 📆 Mañana · 🗓 Semana → eliges la liga → eliges el partido.
+
+/hoy, /manana, /semana — partidos por día
 /partido Nacional vs Millonarios — análisis de un partido
    (agrega las cuotas 1 X 2: <code>/partido Pasto vs Junior 2.90 3.00 2.45</code>)
 /combinada 3 — la doble o triple más probable y si vale la pena
@@ -594,29 +614,48 @@ def cmd_partido(chat, arg: str) -> None:
                    "(Colombia, 8 ligas europeas, Argentina, Brasil, México y MLS).")
         return
     lg, h, a = fm["league"], fm["home"], fm["away"]
-    f = next((x for x in service._week_cached(lg) if x["home"] == h and x["away"] == a), None) or {"home": h, "away": a}
     if typed:
         db.save_bp_odds(lg, h, a, dict(zip(("1", "X", "2"), typed)))
+    show_match(chat, lg, h, a)
+
+
+def show_match(chat, lg: str, h: str, a: str, back: str | None = None) -> None:
+    """Análisis de un partido con escudo y botones (explicar, ya aposté, poner cuotas, volver)."""
+    _typing(chat)
+    f = next((x for x in service._week_cached(lg) if x["home"] == h and x["away"] == a), None) or {"home": h, "away": a}
     c = analyze_fixture(lg, {**f, "date": f.get("date") if not f.get("postponed") else None}, bankroll(), save=True)
     if not c:
         send(chat, "No pude analizar ese partido ahora. Intenta en un momento.")
         return
-    buttons = [[{"text": "🧠 Explicar con IA", "callback_data": "ia:" + _put(
-        {"lg": lg, "f": {k: f.get(k) for k in ("home", "away", "date", "consensus")}})}]]
+    ref = {"lg": lg, "f": {k: f.get(k) for k in ("home", "away", "date", "consensus")}}
+    buttons = [[{"text": "🧠 Explicar con IA", "callback_data": "ia:" + _put(ref)},
+                {"text": "✍️ Poner cuotas", "callback_data": "odds:" + _put(ref)}]]
     v = c["verdict"]
     if v.get("status") == "apostar":
         buttons.append([{"text": f"✅ Ya aposté {money(v['stake'])}", "callback_data": "bet:" + _put({
             "match": f"{c['hn']} vs {c['an']}", "market": v["name"], "odds": v["odds"], "stake": v["stake"],
             "p": v["p_ours"], "edge": v.get("edge"), "code": v["market"],
             "pid": c["analysis"].get("prediction_id")})}])
-    send(chat, fmt_analysis(c), buttons)
+    if back:
+        buttons.append([{"text": "⬅️ Volver a los partidos", "callback_data": back}])
+    logo = None
+    try:
+        logo = service._espn_logo((service.crests(lg).get(h) or {}).get("logo"))
+    except Exception:  # noqa: BLE001 - el escudo es opcional
+        pass
+    send(chat, fmt_analysis(c), buttons, preview_url=logo)
 
 
-def cmd_hoy(chat, arg: str) -> None:
-    hours = 12 if "hoy" in arg.lower() else MAX_HOURS
-    send(chat, "🔎 Revisando los partidos… (la primera vez puede tardar 1 o 2 minutos)")
-    cands = candidates(hours)
-    send(chat, fmt_today(cands, hours))
+def cmd_hoy(chat, arg: str = "") -> None:
+    menu_day(chat, "hoy")
+
+
+def cmd_manana(chat, arg: str = "") -> None:
+    menu_day(chat, "man")
+
+
+def cmd_semana(chat, arg: str = "") -> None:
+    menu_day(chat, "sem")
 
 
 def cmd_combinada(chat, arg: str) -> None:
@@ -737,6 +776,17 @@ def handle_callback(cq: dict) -> None:
     data = cq.get("data") or ""
     _api("answerCallbackQuery", callback_query_id=cq["id"])
     kind, _, rest = data.partition(":")
+    msg_id = cq["message"].get("message_id")
+    if kind == "d":
+        return menu_day(chat, rest, msg_id)
+    if kind == "l":
+        day, idx = rest.split(":")
+        return menu_league(chat, day, int(idx), msg_id)
+    if kind == "m":
+        day, idx, n = rest.split(":")
+        return open_match(chat, day, int(idx), int(n))
+    if kind == "cb":
+        return cmd_combinada(chat, rest)
     if kind == "set":
         bid, status = rest.split(":")
         try:
@@ -754,6 +804,8 @@ def handle_callback(cq: dict) -> None:
     if not ctx:
         send(chat, "Ese botón ya expiró. Vuelve a pedir el análisis.")
         return
+    if kind == "odds":
+        return ask_odds(chat, ctx)
     if kind == "ia":
         _typing(chat)
         c = analyze_fixture(ctx["lg"], ctx["f"], bankroll())
@@ -788,7 +840,155 @@ def handle_callback(cq: dict) -> None:
              else esc(r["error"]))
 
 
-COMMANDS = {"hoy": cmd_hoy, "partido": cmd_partido, "combinada": cmd_combinada, "pendientes": cmd_pendientes,
+# ------------------------------------------------------- menú interactivo
+
+FLAGS = {"es:col.1": "🇨🇴", "fd:E0": "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "fd:E1": "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "fd:SP1": "🇪🇸", "fd:I1": "🇮🇹",
+         "fd:D1": "🇩🇪", "fd:F1": "🇫🇷", "fd:N1": "🇳🇱", "fd:P1": "🇵🇹", "fx:ARG": "🇦🇷", "fx:BRA": "🇧🇷",
+         "fx:MEX": "🇲🇽", "fx:USA": "🇺🇸"}
+DAYS = {"hoy": "📅 Hoy", "man": "📆 Mañana", "sem": "🗓 Esta semana"}
+KEYBOARD = [["📅 Hoy", "📆 Mañana", "🗓 Semana"],
+            ["🧮 Combinada", "📝 Pendientes", "📊 Resumen"],
+            ["💰 Presupuesto", "❓ Ayuda"]]
+
+
+def _window(day: str) -> tuple[datetime, datetime]:
+    now = datetime.now(COL)
+    start_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if day == "man":
+        return start_today + timedelta(days=1), start_today + timedelta(days=2)
+    if day == "sem":
+        return now - timedelta(hours=3), now + timedelta(days=7)
+    return now - timedelta(hours=3), start_today + timedelta(days=1)  # hoy (incluye en vivo)
+
+
+def fixtures_for(day: str) -> dict[int, list[dict]]:
+    """Partidos por liga (índice en config.LEAGUES) en la ventana del día elegido."""
+    lo, hi = _window(day)
+    keys = [lg["key"] for lg in config.LEAGUES]
+    with ThreadPoolExecutor(6) as ex:
+        weeks = list(ex.map(service._week_cached, keys))
+    out: dict[int, list[dict]] = {}
+    for i, wk in enumerate(weeks):
+        rows = []
+        for f in wk:
+            if f.get("postponed") or not f.get("date"):
+                continue
+            try:
+                d = pd.to_datetime(f["date"], utc=True).to_pydatetime().astimezone(COL)
+            except (ValueError, TypeError):
+                continue
+            if f.get("live") or lo <= d < hi:
+                rows.append({**f, "_d": d})
+        if rows:
+            out[i] = sorted(rows, key=lambda r: (not r.get("live"), r["_d"]))
+    return out
+
+
+def _day_nav(current: str) -> list[dict]:
+    return [{"text": label, "callback_data": f"d:{k}"} for k, label in DAYS.items() if k != current]
+
+
+def _short(lg: str, team: str) -> str:
+    try:
+        meta = service.crests(lg).get(team) or {}
+        return meta.get("short") or meta.get("name") or team
+    except Exception:  # noqa: BLE001
+        return team
+
+
+def menu_day(chat, day: str = "hoy", msg_id=None) -> None:
+    """Paso 1: ligas con partidos ese día."""
+    if msg_id is None and not service._week_cache:
+        send(chat, "🔎 Buscando los partidos… (si el servidor estaba dormido, tarda unos segundos)")
+    fx = fixtures_for(day)
+    title = {"hoy": "hoy", "man": "mañana", "sem": "esta semana"}[day]
+    if not fx:
+        text = (f"No hay partidos <b>{title}</b> en las ligas que analizamos. 😴\n"
+                "Mira otro día:")
+        buttons = [_day_nav(day)]
+    else:
+        n = sum(len(v) for v in fx.values())
+        live = sum(1 for v in fx.values() for f in v if f.get("live"))
+        text = (f"{DAYS[day]} · <b>{n} partido{'s' if n != 1 else ''}</b>"
+                + (f" · 🔴 {live} en vivo" if live else "") + "\n¿En qué liga quieres apostar?")
+        buttons = [[{"text": f"{FLAGS.get(config.LEAGUES[i]['key'], '⚽')} {config.LEAGUES[i]['name'].split(' · ')[-1]} · {len(v)}",
+                     "callback_data": f"l:{day}:{i}"}] for i, v in fx.items()]
+        buttons.append(_day_nav(day))
+        buttons.append([{"text": "🧮 Combinada del día", "callback_data": "cb:3"}])
+    edit(chat, msg_id, text, buttons) if msg_id else send(chat, text, buttons)
+
+
+def menu_league(chat, day: str, idx: int, msg_id=None) -> None:
+    """Paso 2: partidos de esa liga ese día."""
+    lg = config.LEAGUES[idx]
+    rows = fixtures_for(day).get(idx, [])
+    if not rows:
+        return menu_day(chat, day, msg_id)
+    buttons = []
+    for n, f in enumerate(rows[:20]):
+        h, a = _short(lg["key"], f["home"]), _short(lg["key"], f["away"])
+        if f.get("live"):
+            label = f"🔴 {f.get('clock') or 'En vivo'} · {h} {f.get('hg', 0)}-{f.get('ag', 0)} {a}"
+        else:
+            when = f["_d"].strftime("%I:%M %p").lstrip("0").lower()
+            if day == "sem":
+                when = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][f["_d"].weekday()] + " " + when
+            label = f"🕒 {when} · {h} vs {a}"
+        buttons.append([{"text": label[:60], "callback_data": f"m:{day}:{idx}:{n}"}])
+    buttons.append([{"text": "⬅️ Ligas", "callback_data": f"d:{day}"}] + _day_nav(day)[:1])
+    text = (f"{FLAGS.get(lg['key'], '⚽')} <b>{esc(lg['name'])}</b> · {DAYS[day].split(' ', 1)[1].lower()}\n"
+            "Elige el partido y te digo a quién apostar y cuánto:")
+    edit(chat, msg_id, text, buttons) if msg_id else send(chat, text, buttons)
+
+
+def open_match(chat, day: str, idx: int, n: int) -> None:
+    rows = fixtures_for(day).get(idx, [])
+    if n >= len(rows):
+        send(chat, "Ese partido ya no está en la lista. Vuelve a elegir.")
+        return menu_day(chat, day)
+    f = rows[n]
+    show_match(chat, config.LEAGUES[idx]["key"], f["home"], f["away"], back=f"l:{day}:{idx}")
+
+
+def welcome(chat) -> None:
+    send(chat, "⚽ <b>Cuota Justa</b>\nTe digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay "
+               "a mano.\n\n📸 También puedes mandarme un <b>pantallazo</b> de BetPlay (tu cupón o las cuotas).\n"
+               "<i>+18 · Apuesta solo lo que puedas perder.</i>", keyboard=KEYBOARD)
+    menu_day(chat, "hoy")
+
+
+def ask_odds(chat, ref: dict) -> None:
+    db.set_setting(f"tg_wait:{chat}", ref)
+    f = ref["f"]
+    send(chat, f"✍️ Escríbeme las cuotas de BetPlay para <b>{esc(_short(ref['lg'], f['home']))} vs "
+               f"{esc(_short(ref['lg'], f['away']))}</b> en este orden: local, empate, visitante.\n"
+               "Ejemplo: <code>2.10 3.20 3.40</code>")
+
+
+def take_odds(chat, text: str) -> bool:
+    """Si el bot estaba esperando cuotas y el texto trae 3 números, las usa. Devuelve True si las tomó."""
+    ref = db.get_setting(f"tg_wait:{chat}")
+    if not ref:
+        return False
+    nums = [vision.num(x) for x in re.findall(r"\d+[.,]\d+", text)]
+    nums = [x for x in nums if x and x > 1]
+    if len(nums) < 3:
+        return False
+    db.set_setting(f"tg_wait:{chat}", None)
+    f = ref["f"]
+    db.save_bp_odds(ref["lg"], f["home"], f["away"], dict(zip(("1", "X", "2"), nums[:3])))
+    show_match(chat, ref["lg"], f["home"], f["away"])
+    return True
+
+
+KEY_ACTIONS = {"📅 hoy": ("day", "hoy"), "📆 mañana": ("day", "man"), "🗓 semana": ("day", "sem"),
+               "🧮 combinada": ("cmd", "combinada"), "📝 pendientes": ("cmd", "pendientes"),
+               "📊 resumen": ("cmd", "resumen"), "💰 presupuesto": ("cmd", "presupuesto"),
+               "❓ ayuda": ("help", None), "hoy": ("day", "hoy"), "mañana": ("day", "man"),
+               "manana": ("day", "man"), "semana": ("day", "sem")}
+
+
+COMMANDS = {"hoy": cmd_hoy, "manana": cmd_manana, "semana": cmd_semana, "partido": cmd_partido, "combinada": cmd_combinada, "pendientes": cmd_pendientes,
             "resumen": cmd_resumen, "presupuesto": cmd_presupuesto}
 
 
@@ -823,17 +1023,28 @@ def handle_update(upd: dict) -> None:
         if text.startswith("/"):
             cmd, _, arg = text[1:].partition(" ")
             cmd = cmd.split("@")[0].lower()
-            if cmd in ("start", "ayuda", "help"):
-                send(chat, HELP)
+            if cmd == "start":
+                welcome(chat)
+            elif cmd in ("ayuda", "help"):
+                send(chat, HELP, keyboard=KEYBOARD)
             elif cmd in COMMANDS:
                 COMMANDS[cmd](chat, arg)
             else:
                 send(chat, "No conozco ese comando. Escribe /ayuda")
+        elif text.lower() in KEY_ACTIONS:
+            kind, val = KEY_ACTIONS[text.lower()]
+            if kind == "day":
+                menu_day(chat, val)
+            elif kind == "help":
+                send(chat, HELP, keyboard=KEYBOARD)
+            else:
+                COMMANDS[val](chat, "")
+        elif take_odds(chat, text):
+            pass
         elif parse_match(text):
             cmd_partido(chat, text)
         else:
-            send(chat, "Escríbeme un partido (ej. <i>Nacional vs Millonarios</i>), mándame un pantallazo "
-                       "de BetPlay o usa /ayuda.")
+            menu_day(chat, "hoy")  # cualquier otra cosa: lo de hoy
     except Exception as e:  # noqa: BLE001
         print("[telegram] error atendiendo mensaje:", repr(e))
         try:
@@ -845,7 +1056,9 @@ def handle_update(upd: dict) -> None:
 
 
 BOT_COMMANDS = [
-    {"command": "hoy", "description": "Partidos de hoy y mañana"},
+    {"command": "hoy", "description": "Partidos de hoy"},
+    {"command": "manana", "description": "Partidos de mañana"},
+    {"command": "semana", "description": "Partidos de esta semana"},
     {"command": "partido", "description": "Analizar un partido: Nacional vs Millonarios"},
     {"command": "combinada", "description": "Combinada más probable (2 a 4)"},
     {"command": "pendientes", "description": "Apuestas abiertas"},

@@ -7,11 +7,12 @@ from app import db, telegram_bot as t, vision
 @pytest.fixture
 def sent(monkeypatch):
     out = []
-    monkeypatch.setattr(t, "send", lambda chat, text, buttons=None: out.append((chat, text, buttons)))
+    monkeypatch.setattr(t, "send", lambda chat, text, buttons=None, **kw: out.append((chat, text, buttons)))
     monkeypatch.setattr(t, "_typing", lambda chat: None)
     monkeypatch.setattr(t, "_api", lambda method, **kw: {"ok": True})
     monkeypatch.setattr(t, "CHAT_ID", "")
     monkeypatch.setattr(t.service, "_find_cached", lambda h, a: None)
+    monkeypatch.setattr(t, "fixtures_for", lambda day: {})
     return out
 
 
@@ -155,3 +156,60 @@ def test_cron_liquida_y_avisa(client, sent, monkeypatch):
     monkeypatch.setattr(t.results, "settle_pending", lambda: {"settled": 0})
     r = client.post("/api/results/refresh")
     assert r.status_code == 200 and r.json()["telegram"]["telegram"] is True
+
+
+def _fx(live=False):
+    from datetime import datetime
+    return {0: [{"home": "Nacional", "away": "Millonarios", "date": "2026-11-28T00:30Z", "live": live,
+                 "hg": 1, "ag": 0, "clock": "63'", "_d": datetime(2026, 11, 27, 19, 30, tzinfo=t.COL)}]}
+
+
+def test_start_muestra_hoy_con_ligas(sent, monkeypatch):
+    monkeypatch.setattr(t, "fixtures_for", lambda day: _fx())
+    monkeypatch.setattr(t, "_short", lambda lg, team: team)
+    t.handle_update({"message": {"chat": {"id": 7}, "text": "/start"}})
+    welcome_msg, menu = sent[0], sent[-1]
+    assert "Cuota Justa" in welcome_msg[1]
+    assert "partido" in menu[1] and "liga" in menu[1]
+    labels = [b["text"] for row in menu[2] for b in row]
+    assert any(l.startswith("🇨🇴") and l.endswith("· 1") for l in labels)
+    assert "📆 Mañana" in labels and "🗓 Esta semana" in labels
+
+
+def test_sin_partidos_ofrece_otro_dia(sent):
+    db.set_setting("tg_owner", "7")
+    t.menu_day(7, "hoy")
+    assert "No hay partidos" in sent[-1][1]
+    assert [b["text"] for b in sent[-1][2][0]] == ["📆 Mañana", "🗓 Esta semana"]
+
+
+def test_liga_lista_partidos_y_abre_uno(sent, monkeypatch):
+    db.set_setting("tg_owner", "7")
+    monkeypatch.setattr(t, "fixtures_for", lambda day: _fx(live=True))
+    monkeypatch.setattr(t, "_short", lambda lg, team: team)
+    edits = []
+    monkeypatch.setattr(t, "edit", lambda chat, mid, text, buttons=None: edits.append((text, buttons)))
+    cq = {"id": "q", "data": "l:hoy:0", "message": {"chat": {"id": 7}, "message_id": 5}}
+    t.handle_update({"callback_query": cq})
+    first = edits[-1][1][0][0]
+    assert first["text"].startswith("🔴 63'") and first["callback_data"] == "m:hoy:0:0"
+    opened = []
+    monkeypatch.setattr(t, "show_match", lambda chat, lg, h, a, back=None: opened.append((lg, h, a, back)))
+    t.handle_update({"callback_query": {**cq, "data": "m:hoy:0:0"}})
+    assert opened == [("es:col.1", "Nacional", "Millonarios", "l:hoy:0")]
+
+
+def test_teclado_y_cuotas_escritas(sent, monkeypatch):
+    db.set_setting("tg_owner", "7")
+    days = []
+    monkeypatch.setattr(t, "menu_day", lambda chat, day="hoy", msg_id=None: days.append(day))
+    t.handle_update({"message": {"chat": {"id": 7}, "text": "📆 Mañana"}})
+    assert days == ["man"]
+    shown = []
+    monkeypatch.setattr(t, "show_match", lambda chat, lg, h, a, back=None: shown.append((h, a)))
+    db.set_setting("tg_wait:7", {"lg": "es:col.1", "f": {"home": "Nacional", "away": "Millonarios"}})
+    t.handle_update({"message": {"chat": {"id": 7}, "text": "2,10 3.20 3.40"}})
+    assert shown == [("Nacional", "Millonarios")]
+    assert db.get_bp_odds("es:col.1", "Nacional", "Millonarios")[0]["odds"] == {"1": 2.1, "X": 3.2, "2": 3.4}
+    t.handle_update({"message": {"chat": {"id": 7}, "text": "hola"}})
+    assert days[-1] == "hoy"  # cualquier otra cosa muestra lo de hoy

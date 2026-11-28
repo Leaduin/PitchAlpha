@@ -21,9 +21,38 @@ CACHE = CACHE_DIR / "espn"
 CACHE.mkdir(exist_ok=True)
 
 
+_saved: dict[str, dict] = {}  # historial guardado en la base, por liga (para no volver a descargarlo)
+
+
+def _saved_hist(slug: str) -> dict:
+    if slug not in _saved:
+        try:
+            from app import db
+            _saved[slug] = db.get_setting(f"espn_hist:{slug}") or {}
+        except Exception:  # noqa: BLE001 - sin base de datos seguimos solo con ESPN
+            _saved[slug] = {}
+    return _saved[slug]
+
+
+def _from_saved(slug: str, d: date) -> list[dict] | None:
+    """Partidos de un dia pasado tomados del historial guardado (None si no lo cubre)."""
+    h = _saved_hist(slug)
+    if not h.get("upto") or not h.get("since"):
+        return None
+    key = f"{d:%Y%m%d}"
+    if not (h["since"] <= key <= h["upto"]):
+        return None
+    return [{k: v for k, v in r.items() if k != "qd"} for r in h.get("rows", []) if r.get("qd") == key]
+
+
 def _day(slug: str, d: date) -> list[dict]:
     path = CACHE / f"{slug}_{d:%Y%m%d}.json"
     is_past = d < date.today() - timedelta(days=2)
+    if is_past and not path.exists():
+        hit = _from_saved(slug, d)
+        if hit is not None:
+            path.write_text(json.dumps(hit, ensure_ascii=False), encoding="utf-8")
+            return hit
     # Hoy y ayer se refrescan cada 90 s para tener marcadores en vivo
     ttl = 90 if d >= date.today() - timedelta(days=1) and d <= date.today() else 2 * 3600
     if path.exists() and (is_past or time.time() - path.stat().st_mtime < ttl):
@@ -65,9 +94,40 @@ def _range(slug: str, start: date, end: date, workers: int = 8) -> list[dict]:
     return [r for ch in chunks for r in ch]
 
 
-def history(slug: str, days: int = 600) -> pd.DataFrame:
+def _range_tagged(slug: str, start: date, end: date, workers: int = 8) -> list[dict]:
+    days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    with ThreadPoolExecutor(workers) as ex:
+        chunks = list(ex.map(lambda d: [{**r, "qd": f"{d:%Y%m%d}"} for r in _day(slug, d)], days))
+    return [r for ch in chunks for r in ch]
+
+
+def _history_rows(slug: str, days: int) -> list[dict]:
+    """Partidos de los ultimos `days` dias. Lo ya guardado en la base no se vuelve a descargar:
+    solo se piden a ESPN los dias nuevos (y los 3 ultimos, por si corrigieron un marcador)."""
     today = date.today()
-    rows = _range(slug, today - timedelta(days=days), today)
+    start = today - timedelta(days=days)
+    h = _saved_hist(slug)
+    since, upto = h.get("since"), h.get("upto")
+    if since and upto and since <= f"{start:%Y%m%d}":
+        from_day = max(start, datetime.strptime(upto, "%Y%m%d").date() - timedelta(days=3))
+        keep = [r for r in h.get("rows", []) if f"{start:%Y%m%d}" <= r.get("qd", "") < f"{from_day:%Y%m%d}"]
+        rows = keep + _range_tagged(slug, from_day, today)
+    else:
+        rows = _range_tagged(slug, start, today)
+    done = [r for r in rows if r.get("completed") or r.get("qd", "") < f"{today - timedelta(days=2):%Y%m%d}"]
+    snap = {"since": f"{start:%Y%m%d}", "upto": f"{today - timedelta(days=1):%Y%m%d}",
+            "rows": [r for r in done if r.get("qd", "") < f"{today:%Y%m%d}"]}
+    _saved[slug] = snap
+    try:
+        from app import db
+        db.set_setting(f"espn_hist:{slug}", snap)
+    except Exception:  # noqa: BLE001
+        pass
+    return rows
+
+
+def history(slug: str, days: int = 600) -> pd.DataFrame:
+    rows = _history_rows(slug, days)
     now = datetime.now().astimezone()
     out = []
     for r in rows:

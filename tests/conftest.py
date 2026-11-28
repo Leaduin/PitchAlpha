@@ -12,6 +12,7 @@ _tmp = Path(os.environ.get("PYTEST_TMP", ROOT / ".pytest_tmp"))
 _tmp.mkdir(exist_ok=True)
 os.environ["DB_PATH"] = str(_tmp / "test.db")
 os.environ["DISABLE_BACKGROUND"] = "1"
+os.environ["PREWARM"] = "0"
 for k in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_JWT_SECRET", "DATABASE_URL",
           "LLM_API_KEY", "API_FOOTBALL_KEY", "ALLOWED_ORIGINS", "CRON_TOKEN",
           "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_WEBHOOK_URL", "RENDER_EXTERNAL_URL", "SPACE_HOST"):

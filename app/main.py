@@ -1,6 +1,7 @@
 """API + panel web. Ejecutar:  .venv\\Scripts\\python -m uvicorn app.main:app --reload"""
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -22,6 +23,9 @@ async def lifespan(_app):
         pass  # crea o migra el esquema al arrancar
     if not config.DISABLE_BACKGROUND:
         results.start_background(10)  # trae resultados reales cada 10 minutos
+    if os.getenv("PREWARM", "1") != "0" and not os.getenv("PYTEST_CURRENT_TEST"):
+        import threading
+        threading.Thread(target=service.prewarm, daemon=True, name="precalentar").start()
     # Bot de Telegram (solo si TELEGRAM_BOT_TOKEN existe). En la nube el cron hace las revisiones.
     telegram_bot.start(background=not config.DISABLE_BACKGROUND)
     yield
@@ -266,7 +270,9 @@ def delete_prediction(pred_id: int, user: CurrentUser):
 
 @app.get("/api/week")
 def week(league: str):
-    return _wrap(service.week, league)
+    if league not in config.LEAGUE_BY_KEY:
+        raise HTTPException(400, "Liga invalida")
+    return _wrap(service._week_cached, league)
 
 
 class QuickIn(BaseModel):

@@ -103,6 +103,21 @@ def _find_cached(home: str, away: str) -> dict | None:
     return res
 
 
+def prewarm(sleep_between: float = 1.0) -> None:
+    """Deja listas todas las ligas (historial, modelo, escudos y partidos) al arrancar el servidor,
+    para que nadie espere minutos. Colombia primero."""
+    keys = [lg["key"] for lg in config.LEAGUES]
+    for key in keys:
+        t0 = time.time()
+        try:
+            _week_cached(key)
+            crests(key)
+            print(f"[precalentar] {key} listo en {time.time() - t0:.0f}s")
+        except Exception as e:  # noqa: BLE001
+            print(f"[precalentar] {key} falló: {e}")
+        time.sleep(sleep_between)
+
+
 def _week_cached(league_key: str) -> list:
     hit = _week_cache.get(league_key)
     if hit and time.time() - hit[0] < 600:
