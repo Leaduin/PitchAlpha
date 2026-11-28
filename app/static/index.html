@@ -391,6 +391,11 @@ tr.rv-row td{padding:0 0 14px;border-top:0}
 .ext-list{margin:8px 0 0;padding-left:18px;color:var(--ink-2)}.ext-list li{margin:6px 0}
 .bp-tag{display:inline-block;background:var(--accent);color:var(--on-accent);font:800 9.5px/1 var(--serif);letter-spacing:.08em;padding:2px 4px;border-radius:3px;margin-right:5px;vertical-align:1px}
 .odd.filled{border-color:var(--pos);transition:border-color .6s}
+.quick-pick{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:12px 14px;border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;background:var(--surface-2);font-size:14px}
+.quick-pick:empty{display:none}
+.quick-pick b{font-weight:700}.quick-pick .qp-txt{min-width:0}
+.quick-pick .qp-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;margin-top:6px;max-width:320px}
+.quick-pick .qp-bar i{display:block}
 .pick{display:flex;align-items:center;gap:14px;padding:14px 24px;border-top:1px solid var(--line-2);background:var(--surface);font-size:14px;flex-wrap:wrap}
 .pick b{font-weight:600}
 .pick .crest{flex:0 0 auto}
@@ -656,6 +661,8 @@ dialog{background:var(--surface);border-color:var(--line)}
   .top{backdrop-filter:none;background:var(--paper)}
   /* la tabla de resultados se desliza de lado; la explicación queda del ancho de la pantalla */
   tr.rv-row td>.rv{position:sticky;left:0;width:calc(100vw - 34px);box-sizing:border-box}
+  /* lista de partidos: un solo desplazamiento (el de la página), no uno dentro de otro */
+  .fx{max-height:none;overflow:visible}
 }
 </style>
 </head>
@@ -727,6 +734,7 @@ dialog{background:var(--surface);border-color:var(--line)}
         <div class="panel">
           <div class="versus" id="versus"></div>
           <div class="slip">
+            <div class="quick-pick" id="quick-pick" aria-live="polite"></div>
             <div class="bp-status" id="bp-status" role="status"></div>
             <div class="odds">
               <div class="odd"><label for="o-1" id="l-1">Gana local</label><input id="o-1" data-mkt="1" inputmode="decimal" placeholder="0.00" autocomplete="off"><div class="ref" data-ref="1"></div></div>
@@ -1376,11 +1384,30 @@ function selectMatch(m) {
   $("#l-1x").textContent = ts(m.home) + " o empate";
   $("#l-x2").textContent = ts(m.away) + " o empate";
   $$("[data-mkt]").forEach(i => i.value = "");
+  loadQuickPick();
   if (m.skipBp) setBpStatus("", "");
   else { setBpStatus("wait", "<span>Buscando cuotas de BetPlay…</span>"); loadBetplayOdds(true); }
   $$("[data-ref]").forEach(r => { const v = m.consensus[r.dataset.ref]; r.textContent = v ? `Otras casas: ${odd(v)}` : ""; });
   if (innerWidth < 980) $("#work").scrollIntoView({behavior: "smooth"});
   $("#o-1").focus({preventScroll: innerWidth < 980});
+}
+
+/* Lo más probable apenas eliges el partido (sin cuotas, sin guardar, sin IA) */
+async function loadQuickPick() {
+  const m = S.match, box = $("#quick-pick");
+  box.innerHTML = `<span class="muted">Calculando lo más probable…</span>`;
+  let a;
+  try { a = await api("/api/analyze", {method: "POST", body: JSON.stringify({...payload(), odds: {}, preview: true})}); }
+  catch { if (S.match === m) box.innerHTML = ""; return; }
+  if (S.match !== m) return;
+  const p = a.prediction, k = pickInfo(p, a.evaluation), mk = p.markets;
+  const fin = Object.fromEntries((a.evaluation || []).map(e => [e.market, e.p_final]));
+  const pr = ["1", "X", "2"].map(x => fin[x] ?? mk[x]);
+  const [hc, ac] = pairColors(p.home, p.away);
+  box.innerHTML = `${k.team ? crest(k.team, 32) : ""}<div class="qp-txt"><div class="eyebrow" style="margin-bottom:2px">Lo más probable</div>
+    <b>${esc(k.title)}</b> <span class="muted">· ${esc(tn(p.home))} ${pct(pr[0])} · empate ${pct(pr[1])} · ${esc(tn(p.away))} ${pct(pr[2])}</span>
+    <div class="qp-bar" aria-hidden="true"><i style="width:${pr[0] * 100}%;background:${hc}"></i><i style="width:${pr[1] * 100}%;background:var(--bar-book)"></i><i style="width:${pr[2] * 100}%;background:${ac}"></i></div>
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Esto es quién tiene más opciones. Para saber si <b>conviene apostar</b>, faltan las cuotas de BetPlay.</div></div>`;
 }
 
 /* ---------- Centro del partido: en vivo, alineaciones, estadísticas ---------- */
@@ -1716,7 +1743,11 @@ async function loadResults() {
     <div><div class="k">Partidos terminados</div><div class="v">${r.terminados}</div><div class="s">${r.pendientes} pendiente${r.pendientes === 1 ? "" : "s"}</div></div>
     <div><div class="k">Acertamos el resultado</div><div class="v">${r.acierto_mas_probable != null ? (r.acierto_mas_probable * 100).toFixed(0) + "%" : "—"}</div><div class="s">local, empate o visitante más probable</div></div>
     <div><div class="k">Recomendaciones de apuesta</div><div class="v">${rec.n ? `${rec.ganadas}<span class="muted" style="font-size:16px"> / ${rec.n}</span>` : "—"}</div><div class="s ${cls(rec.roi)}">${rec.n ? `${rec.roi >= 0 ? "+" : ""}${(rec.roi * 100).toFixed(0)}% por cada peso apostado` : "aún sin terminar"}</div></div>
-    <div><div class="k">¿Calculamos mejor que BetPlay?</div><div class="v ${better === null ? "" : better ? "pos" : "neg"}">${better === null ? "—" : better ? "Sí" : "No"}</div><div class="s">${r.con_cuotas ? `error ${r.brier_nuestro} vs ${r.brier_betplay} (menor es mejor)` : "faltan partidos con cuotas"}</div></div>`;
+    <div><div class="k">¿Calculamos mejor que BetPlay?</div><div class="v ${better === null ? "" : better ? "pos" : "neg"}">${better === null ? "—" : better ? "Sí" : "Todavía no"}</div><div class="s">${r.con_cuotas
+       ? (better
+         ? `En ${r.con_cuotas} partido${r.con_cuotas > 1 ? "s" : ""} con cuotas, nuestros porcentajes se acercaron más a lo que pasó que los de BetPlay.`
+         : `En ${r.con_cuotas} partido${r.con_cuotas > 1 ? "s" : ""} con cuotas, los porcentajes de BetPlay se acercaron más a lo que pasó. Con pocos partidos esto cambia mucho.`)
+       : "faltan partidos con cuotas de BetPlay"}</div></div>`;
 
   const aj = r.ajuste || {}, w = r.w_model;
   $("#r-adjust").innerHTML = aj.status === "ajustado"

@@ -66,3 +66,19 @@ def test_results_vacio(client):
 def test_token_sin_cuentas_configuradas(client):
     r = client.get("/api/me", headers={"Authorization": f"Bearer {make_token()}"})
     assert r.status_code == 401
+
+
+def test_vista_previa_no_guarda(client, monkeypatch):
+    """Al elegir un partido se muestra lo más probable sin guardar el pronóstico."""
+    from app import service
+    seen = {}
+
+    def fake(*a, **kw):
+        seen["save"] = kw.get("save")
+        return {"ok": True}
+    monkeypatch.setattr(service, "analyze", fake)
+    body = {"league": "es:col.1", "home": "A", "away": "B"}
+    assert client.post("/api/analyze", json={**body, "preview": True}).status_code == 200
+    assert seen["save"] is False
+    client.post("/api/analyze", json=body)
+    assert seen["save"] is True

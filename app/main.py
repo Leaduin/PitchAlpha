@@ -67,6 +67,7 @@ class AnalyzeIn(BaseModel):
     fixture_id: int | None = None
     consensus: dict[str, float] | None = None
     kickoff: str | None = None
+    preview: bool = False  # solo mostrar lo más probable al elegir el partido (no se guarda)
 
 
 class BetIn(BaseModel):
@@ -204,7 +205,7 @@ def _analyze(body: AnalyzeIn, user, save: bool = True):
 
 @app.post("/api/analyze")
 def analyze(body: AnalyzeIn, user: CurrentUser):
-    return _analyze(body, user)
+    return _analyze(body, user, save=not body.preview)
 
 
 @app.post("/api/explain")
