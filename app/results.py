@@ -79,7 +79,7 @@ def settle_pending() -> dict:
                 ev_dt = _parse_dt(r["date"])
                 if ev_dt and ev_dt < created - timedelta(hours=3):
                     # El partido ya se habia jugado cuando se hizo el analisis: no cuenta
-                    db.delete_prediction(p["id"])
+                    db.delete_prediction(p["id"], any_user=True)
                     discarded += 1
                     break
                 hg, ag = int(r["hg"]), int(r["ag"])
@@ -89,7 +89,7 @@ def settle_pending() -> dict:
                 for b in db.pending_bets_for(p["id"]):
                     won = outcome_won(b.get("market_code") or "", hg, ag)
                     if won is not None:
-                        db.settle(b["id"], "ganada" if won else "perdida", auto=True)
+                        db.settle(b["id"], "ganada" if won else "perdida", auto=True, any_user=True)
                         bets_settled += 1
                 break
 
@@ -109,7 +109,7 @@ def calibrate() -> dict:
     """Elige cuanto confiar en nuestras estadisticas vs. el mercado usando
     solo predicciones reales ya terminadas (menor log-loss = mejor)."""
     rows = []
-    for p in db.finished_predictions():
+    for p in db.finished_predictions(all_users=True):  # la calibracion aprende de todos
         mp, o = p["model_probs"], p["odds"]
         if all(k in mp for k in ("1", "X", "2")) and all(o.get(k) for k in ("1", "X", "2")):
             fair = betting.remove_margin([o["1"], o["X"], o["2"]])
@@ -139,8 +139,8 @@ def current_w_model() -> float:
     return float(db.get_setting("w_model", 0.6))
 
 
-def report() -> dict:
-    fin = db.finished_predictions()
+def report(user_id: str | None = None) -> dict:
+    fin = db.finished_predictions(user_id)
     n = len(fin)
     hits, brier_us, brier_bp, n_bp = 0, 0.0, 0.0, 0
     buckets = [[0.0, 0, 0] for _ in range(5)]  # suma p, veces, ocurrio
@@ -179,7 +179,7 @@ def report() -> dict:
                     "real": round(h / c, 3) if c else None} for j, (s, c, h) in enumerate(buckets)]
     return {
         "terminados": n,
-        "pendientes": len(db.pending_predictions()),
+        "pendientes": db.count_pending(user_id),
         "acierto_mas_probable": round(hits / n, 4) if n else None,
         "brier_nuestro": round(brier_us / n, 4) if n else None,
         "brier_betplay": round(brier_bp / n_bp, 4) if n_bp else None,
@@ -199,7 +199,7 @@ def report() -> dict:
             "verdict_won": outcome_won(p["verdict_market"], p["hg"], p["ag"])
             if p["status"] == "terminado" and p.get("verdict_market") else None,
             "updated_at": p["updated_at"], "settled_at": p.get("settled_at"),
-        } for p in db.list_predictions()],
+        } for p in db.list_predictions(user_id)],
     }
 
 

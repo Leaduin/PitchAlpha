@@ -6,9 +6,9 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
-CACHE_DIR = ROOT / "cache"
-CACHE_DIR.mkdir(exist_ok=True)
-DB_PATH = ROOT / "data.db"
+CACHE_DIR = Path(os.getenv("CACHE_DIR") or ROOT / "cache")
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = Path(os.getenv("DB_PATH") or ROOT / "data.db")
 
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq").lower()
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
@@ -22,6 +22,25 @@ MAX_STAKE_PCT = float(os.getenv("MAX_STAKE_PCT", "0.03"))
 MIN_EDGE = float(os.getenv("MIN_EDGE", "0.05"))
 # Peso del xG por tiros frente a los goles reales al entrenar (0 = solo goles)
 XG_WEIGHT = float(os.getenv("XG_WEIGHT", "0.5"))
+
+# ---------- Cuentas (solo Google, via Supabase Auth) ----------
+# Si SUPABASE_URL esta vacio, la app corre en modo local sin cuentas (como siempre).
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")      # publica: va al navegador y a la extension
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")  # secreta: solo en el servidor (HS256 legado)
+# Base de datos: vacio = SQLite local; URL de Postgres (Supabase) = datos por usuario en la nube
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+# Origenes permitidos (separados por coma). localhost siempre esta permitido.
+ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+# Token para que GitHub Actions dispare la liquidacion de resultados (POST /api/results/refresh)
+CRON_TOKEN = os.getenv("CRON_TOKEN", "")
+# 1 = no arrancar el hilo de resultados (un cron externo hace el trabajo)
+DISABLE_BACKGROUND = os.getenv("DISABLE_BACKGROUND", "") in ("1", "true", "yes")
+
+
+def auth_enabled() -> bool:
+    return bool(SUPABASE_URL and SUPABASE_ANON_KEY)
+
 
 # Todas las ligas disponibles, sin claves.
 #   key "fd:XX" -> historico europeo football-data (con tiros y cuotas; permite backtest)

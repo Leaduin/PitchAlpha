@@ -124,7 +124,7 @@ def _espn_logo(path: str | None) -> str | None:
 
 
 def quick(home: str, away: str, odds: dict[str, float], save: bool = False,
-          bankroll: float | None = None, start: str | None = None) -> dict:
+          bankroll: float | None = None, start: str | None = None, user_id: str | None = None) -> dict:
     """Respuesta compacta para la extension de BetPlay: a quien apostar, en simple."""
     fm = _find_cached(home, away)
     if not fm:
@@ -138,7 +138,8 @@ def quick(home: str, away: str, odds: dict[str, float], save: bool = False,
         pass
     f = next((x for x in _week_cached(lg) if x["home"] == h and x["away"] == a), None)
     an = analyze(lg, h, a, odds, bankroll, consensus=(f or {}).get("consensus") or None,
-                 kickoff=(f or {}).get("date") if f and not f.get("postponed") else None, save=save)
+                 kickoff=(f or {}).get("date") if f and not f.get("postponed") else None, save=save,
+                 user_id=user_id)
     p, v = an["prediction"], an["verdict"]
     fin = {e["market"]: e["p_final"] for e in an["evaluation"]}
     pr = {k: fin.get(k, p["markets"][k]) for k in ("1", "X", "2")}
@@ -352,7 +353,7 @@ def _verdict(evals: list[dict], bankroll: float, home: str, away: str) -> dict:
 def analyze(league_key: str, home: str, away: str, odds: dict[str, float],
             bankroll: float | None = None, w_model: float | None = None,
             fixture_id: int | None = None, consensus: dict[str, float] | None = None,
-            kickoff: str | None = None, save: bool = True) -> dict:
+            kickoff: str | None = None, save: bool = True, user_id: str | None = None) -> dict:
     if home == away:
         raise ValueError("Elige dos equipos distintos")
     from app import results
@@ -400,7 +401,7 @@ def analyze(league_key: str, home: str, away: str, odds: dict[str, float],
             {k: round(float(p), 4) for k, p in final.items()},
             {k: round(float(p), 4) for k, p in pred["markets"].items()},
             odds, v.get("market") if v.get("status") == "apostar" else None,
-            v.get("odds") if v.get("status") == "apostar" else None)
+            v.get("odds") if v.get("status") == "apostar" else None, user_id=user_id)
     return result
 
 

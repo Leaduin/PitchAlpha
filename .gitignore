@@ -6,5 +6,9 @@ venv/
 cache/
 data.db
 data.db-journal
-.claude/
+.claude/*
+!.claude/agents/
+!.claude/skills/
 .vscode/
+.pytest_tmp/
+.pytest_cache/

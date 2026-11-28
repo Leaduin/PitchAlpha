@@ -1,3 +1,13 @@
+---
+title: Cuota Justa
+emoji: ⚽
+colorFrom: green
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Cuota Justa (fútbol · BetPlay)
 
 Te dice, en palabras simples, si una cuota de BetPlay vale la pena y cuánto apostar.
@@ -31,9 +41,33 @@ Muestra Cuota Justa **dentro de BetPlay** y envía las cuotas que ves al sitio:
      (`/api/betplay-odds`) y el veredicto se calcula; al volver de la pestaña de BetPlay se actualizan.
 3. El ícono del balón abre los ajustes: conexión, presupuesto, mostrar/ocultar etiquetas.
 
-Solo habla con `http://localhost`; no apuesta, no hace clic y no lee tu cuenta. Detecta los
+Habla solo con la dirección de la app que configures (localhost o tu `https://` publicada; para esta
+última pide permiso una sola vez); no apuesta, no hace clic y no lee tu cuenta. Con "Entrar con Google" en el
+ícono del balón, lo que registras desde BetPlay queda en tu cuenta. Detecta los
 partidos buscando grupos de 3 botones de cuota con "Empate" al medio (sirve en destacados,
 listas y página del partido). Endpoints que usa: `/api/quick`, `/api/quick-batch`, `/api/match-center`.
+
+## Bot de Telegram (`app/telegram_bot.py`)
+
+Gestiona tus apuestas desde el celular. **No se conecta a tu cuenta de BetPlay**: te dice a quién
+apostar y cuánto, tú entras a BetPlay y apuestas a mano.
+
+1. En Telegram abre **@BotFather** → `/newbot` → copia el token.
+2. Pégalo en `.env` como `TELEGRAM_BOT_TOKEN=...` y arranca la app (`iniciar.bat`); el bot arranca con ella
+   (o solo el bot: `.venv\Scripts\python -m app.telegram_bot`).
+3. Escríbele `/start` a tu bot: quedas como dueño y nadie más puede usarlo.
+
+| Comando | Qué hace |
+|---|---|
+| `/hoy` | Partidos de las próximas 36 h con lo más probable y la cuota mínima que vale la pena |
+| `/partido Pasto vs Junior 2.90 3.00 2.45` | Análisis con el porqué (cuotas opcionales), botón "Explicar con IA" y "Ya aposté" |
+| `/combinada 3` | La doble/triple más probable, su probabilidad real y la cuota total mínima |
+| `/pendientes` · `/resumen` · `/presupuesto 500000` | Apuestas abiertas, ganancias/ROI y presupuesto |
+| 📸 pantallazo | De "Mis apuestas"/cupón: lo registra (sin duplicar por ID) y avisa al terminar. De una lista de cuotas: dice cuáles valen la pena |
+
+Los pantallazos los lee un modelo con visión gratis (Groq `qwen/qwen3.8-27b`, `app/vision.py`). Los
+cupones se liquidan solos con el marcador de ESPN cuando el partido es de una liga que analizamos;
+los demás (Champions, Europa League…) se marcan con los botones de `/pendientes`.
 
 ## Cuotas de BetPlay con un clic (botón "Cuota Justa")
 
@@ -108,7 +142,23 @@ después queda en `cache/`. El backtest solo está disponible para las ligas eur
 ```bash
 .venv\Scripts\python -m uvicorn app.main:app --port 8000
 ```
-Abre http://localhost:8000
+Abre http://localhost:8000 (o doble clic en `iniciar.bat`).
+
+Pruebas: `.venv\Scripts\python -m pip install -r requirements-dev.txt` y luego `.venv\Scripts\python -m pytest -q`.
+
+## Una cuenta, tres clientes (web, extensión y celular)
+
+- **Entrar con Google** es la única forma de tener cuenta (Supabase Auth, gratis). Sin cuenta la app funciona en
+  modo local como siempre. Con cuenta, presupuesto, apuestas y veredictos se ven igual en la web, en la extensión
+  de Chrome y en la app del celular.
+- **App del celular**: es la misma web instalada como PWA (sin tienda, sin costo). En Android: Chrome → menú →
+  *Instalar aplicación*; en iPhone: Safari → Compartir → *Agregar a pantalla de inicio*.
+- **Publicarla gratis** (Supabase + Hugging Face Spaces o Render + GitHub Actions): guía paso a paso en
+  [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md). El encabezado YAML de este README es el que necesita Hugging Face.
+- Endpoints nuevos: `GET /api/health`, `GET /api/me`, `PUT /api/me/settings`, `DELETE /api/me` (borra tus datos),
+  `GET /privacidad`, `GET /manifest.webmanifest`, `GET /sw.js`. `POST /api/results/refresh` acepta `X-Cron-Token`.
+- Variables: ver `.env.example` (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_JWT_SECRET`, `DATABASE_URL`,
+  `ALLOWED_ORIGINS`, `CRON_TOKEN`, `DISABLE_BACKGROUND`).
 
 ## Cómo usarlo
 
@@ -158,6 +208,28 @@ del panel sí sirve para detectar rachas de suerte (un equipo que gana con poco 
 
 Cada mejora debe pasar el backtest antes de usarse.
 
+## Equipo de agentes (Claude Code)
+
+En `.claude/agents/` hay diez agentes con roles de un equipo de producto; `CLAUDE.md` tiene el contexto
+compartido y `docs/PLAN.md` el plan (cuentas solo con Google, nube gratis, app móvil).
+
+| Agente | Rol | ¿Edita código? |
+|---|---|---|
+| `ejecutivo-producto` | prioriza, define sprints, aprueba o rechaza | no |
+| `usuario-apostador` | recorre la app como un apostador sin conocimientos técnicos y reporta fricción | no |
+| `disenador-ux` | pantallas, lenguaje visual único, mostrar el porqué, mobile-first | sí |
+| `pronosticador-ia` | modelo, estadísticas, backtest, lectura con IA gratis | sí |
+| `ingeniero-datos` | fuentes, caché, límites, nombres, migraciones | sí |
+| `backend-cuentas` | FastAPI, cuentas con Google (Supabase), datos por usuario | sí |
+| `frontend-multiplataforma` | web, extensión de Chrome, PWA y app Android | sí |
+| `tester-qa` | pytest, backtest de referencia, lista manual | solo pruebas |
+| `seguridad` | secretos, auth, CORS, permisos, términos de BetPlay, juego responsable | no |
+| `infraestructura` | Render/HF Spaces, Supabase, GitHub Actions, Dockerfile | sí |
+
+Uso: `/sprint <objetivo>` coordina a todos (planear → construir → probar → seguridad → usuario → go/no-go).
+Sin objetivo, toma el siguiente ítem de `docs/PLAN.md`. También puedes pedir un agente suelto:
+"usa el agente usuario-apostador para revisar la pantalla de veredicto".
+
 ## Estructura
 
 ```
@@ -169,7 +241,11 @@ app/
   betting.py            margen, valor esperado, Kelly
   backtest.py           simulación walk-forward
   llm.py                IA gratuita (Groq/Gemini/OpenRouter)
-  db.py                 registro de apuestas (SQLite)
+  auth.py               cuentas: verifica el token de Supabase (solo Google)
+  db.py                 apuestas y predicciones por usuario (SQLite local o Postgres de Supabase)
   service.py, main.py   API FastAPI
-  static/index.html     panel web
+  static/index.html     panel web (también PWA: manifest.webmanifest, sw.js, icons/)
+tests/                  pruebas (pytest, sin red ni claves)
+extension/              extensión de Chrome (MV3)
+Dockerfile, render.yaml, .github/workflows/   publicar gratis y pruebas automáticas
 ```

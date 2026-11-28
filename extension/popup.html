@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <style>
   *{box-sizing:border-box}
-  body{margin:0;width:300px;background:#06120D;color:#F1F7F2;font:14px/1.45 "Segoe UI",Arial,sans-serif}
+  body{margin:0;width:320px;background:#06120D;color:#F1F7F2;font:14px/1.45 "Segoe UI",Arial,sans-serif}
   .hd{display:flex;align-items:center;gap:8px;padding:12px 14px;background:repeating-linear-gradient(90deg,#0B3D27 0 40px,#0E4A30 40px 80px)}
   .ball{width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 2px #06120D;position:relative}
   .ball:after{content:"";position:absolute;left:6px;top:6px;width:10px;height:10px;background:#06120D;clip-path:polygon(50% 0,100% 38%,82% 100%,18% 100%,0 38%)}
@@ -20,8 +20,24 @@
   .chk input{width:18px;height:18px;accent-color:#D6FF3D}
   .b{display:block;width:100%;margin-top:14px;border:0;border-radius:10px;padding:11px;cursor:pointer;background:#D6FF3D;color:#06120D;font:900 13px/1 "Segoe UI",Arial;letter-spacing:.06em;text-transform:uppercase}
   .b.sec{background:transparent;color:#F1F7F2;border:1px solid #1F3A2D;margin-top:8px}
+  .b.g{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#111;text-transform:none;letter-spacing:0;font-size:14px}
+  .b.g svg{width:18px;height:18px}
+  .b:disabled{opacity:.5;cursor:progress}
   .muted{color:#83998B;font-size:12px;margin:12px 0 0}
-  .saved{color:#3EE08A;font-size:12px;height:14px;margin-top:6px}
+  .saved{color:#3EE08A;font-size:12px;min-height:14px;margin-top:6px}
+  .err{color:#FF6F5E;font-size:12px;margin-top:6px;word-break:break-word}
+  .acct{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:#12271E;border:1px solid #1F3A2D}
+  .acct img,.acct .ini{width:32px;height:32px;border-radius:50%;flex:0 0 32px;background:#D6FF3D;color:#06120D;display:inline-flex;align-items:center;justify-content:center;font-weight:900}
+  .acct .who{min-width:0;flex:1}
+  .acct b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .acct small{color:#83998B;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+  .acct button{background:none;border:1px solid #1F3A2D;color:#F1F7F2;border-radius:8px;padding:6px 8px;cursor:pointer;font-size:12px}
+  .row{display:flex;gap:8px}
+  .row input{flex:1}
+  .row .b{width:auto;margin:0;padding:9px 12px}
+  code{font-size:11px;background:#12271E;padding:2px 4px;border-radius:4px;word-break:break-all}
+  details{margin-top:12px;font-size:12px;color:#83998B}
+  summary{cursor:pointer}
 </style>
 </head>
 <body>
@@ -29,19 +45,25 @@
   <div class="bd">
     <div class="st"><span class="dot" id="dot"></span><span id="stx">Revisando conexión…</span></div>
 
+    <div id="acct-box"></div>
+
     <label for="bankroll">Tu presupuesto (COP)</label>
-    <input id="bankroll" type="number" min="0" step="10000">
+    <input id="bankroll" type="number" min="0" step="10000" inputmode="numeric">
 
     <label class="chk"><input id="enabled" type="checkbox"> Mostrar Cuota Justa en BetPlay</label>
     <label class="chk"><input id="showList" type="checkbox"> Etiquetas en las listas de partidos</label>
 
     <label for="server">Dirección de la app</label>
-    <input id="server" type="text" placeholder="http://localhost:8000">
+    <div class="row"><input id="server" type="text" placeholder="http://localhost:8000"><button class="b sec" id="connect" type="button" style="margin:0">Conectar</button></div>
     <div class="saved" id="saved"></div>
+    <div class="err" id="err"></div>
 
     <button class="b" id="betplay">Abrir BetPlay</button>
     <button class="b sec" id="app">Abrir Cuota Justa</button>
     <p class="muted">Lee las cuotas que ves en BetPlay y te dice a quién apostar. No apuesta por ti ni toca tu cuenta. +18</p>
+    <details><summary>Si "Entrar con Google" falla</summary>
+      <p style="margin:6px 0 0">En Supabase &rarr; Authentication &rarr; URL Configuration &rarr; Redirect URLs, agrega:<br><code id="redir"></code></p>
+    </details>
   </div>
 <script src="popup.js"></script>
 </body>

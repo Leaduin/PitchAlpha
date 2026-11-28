@@ -5,3 +5,5 @@ numpy>=2.0
 scipy>=1.14
 requests>=2.32
 python-dotenv>=1.0
+PyJWT[crypto]>=2.9
+psycopg[binary]>=3.2

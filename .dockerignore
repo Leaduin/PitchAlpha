@@ -1,0 +1,17 @@
+.venv
+venv
+cache
+data.db
+data.db-journal
+.env
+.git
+.github
+.claude
+.vscode
+.pytest_tmp
+.pytest_cache
+__pycache__
+*.pyc
+extension
+docs
+tests

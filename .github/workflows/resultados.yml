@@ -1,0 +1,31 @@
+# Cada 20 minutos le pide al servidor publicado que busque marcadores y liquide apuestas.
+# Tambien evita que el servidor gratis se duerma por inactividad.
+# Secrets necesarios en GitHub (Settings > Secrets and variables > Actions):
+#   APP_URL    -> https://tu-app.hf.space  o  https://cuota-justa.onrender.com
+#   CRON_TOKEN -> el mismo valor que CRON_TOKEN en el servidor
+name: Resultados reales
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+jobs:
+  liquidar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Llamar a /api/results/refresh
+        env:
+          APP_URL: ${{ secrets.APP_URL || vars.APP_URL }}
+          CRON_TOKEN: ${{ secrets.CRON_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$APP_URL" ]; then echo "APP_URL no configurado: nada que hacer"; exit 0; fi
+          url="${APP_URL%/}/api/results/refresh"
+          for i in 1 2 3; do
+            code=$(curl -s -o out.json -w "%{http_code}" --max-time 120 -X POST -H "X-Cron-Token: $CRON_TOKEN" "$url" || true)
+            echo "intento $i -> HTTP $code"; cat out.json || true; echo
+            [ "$code" = "200" ] && exit 0
+            sleep 40   # el servidor gratis puede estar despertando
+          done
+          exit 1

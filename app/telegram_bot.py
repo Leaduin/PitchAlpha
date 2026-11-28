@@ -1,0 +1,861 @@
+"""Bot de Telegram de Cuota Justa.
+
+Recomienda partidos y combinadas, explica el porque, lee pantallazos de BetPlay
+(cupones y cuotas) y lleva el registro de tus apuestas con aviso al terminar cada partido.
+NO se conecta a tu cuenta de BetPlay ni apuesta: tu entras a BetPlay y apuestas a mano.
+
+Arranca solo con la app si TELEGRAM_BOT_TOKEN esta en .env, o aparte con:
+    .venv\\Scripts\\python -m app.telegram_bot
+"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+
+import pandas as pd
+import requests
+
+from app import betting, config, db, results, service, vision
+
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()  # opcional: fija el dueño del bot
+COL = timezone(timedelta(hours=-5))  # Colombia no tiene horario de verano
+API = "https://api.telegram.org"
+COMBO_CAP = 0.01  # una combinada nunca pasa del 1% del presupuesto
+MAX_HOURS = 36
+
+_pool = ThreadPoolExecutor(4)
+_ctx: dict[str, dict] = {}  # datos de botones (callback_data solo admite 64 bytes)
+_started = False
+
+
+# ------------------------------------------------------------------ utilidades
+
+def enabled() -> bool:
+    return bool(TOKEN)
+
+
+def money(x: float | None) -> str:
+    return "$" + f"{round(x or 0):,.0f}".replace(",", ".")
+
+
+def c100(p: float) -> int:
+    return round(p * 100)
+
+
+def esc(s) -> str:
+    return html.escape(str(s or ""))
+
+
+def bankroll() -> float:
+    return float(db.get_setting("tg_bankroll") or config.BANKROLL)
+
+
+def _put(data: dict) -> str:
+    key = uuid.uuid4().hex[:10]
+    _ctx[key] = data
+    if len(_ctx) > 500:
+        for k in list(_ctx)[:100]:
+            _ctx.pop(k, None)
+    return key
+
+
+def local_time(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        d = pd.to_datetime(iso, utc=True).to_pydatetime().astimezone(COL)
+    except (ValueError, TypeError):
+        return ""
+    today = datetime.now(COL).date()
+    day = "hoy" if d.date() == today else ("mañana" if d.date() == today + timedelta(days=1)
+                                           else d.strftime("%d/%m"))
+    return f"{day} {d.strftime('%I:%M %p').lstrip('0').lower()}"
+
+
+# ---------------------------------------------------------- Telegram (HTTP)
+
+def _api(method: str, **params):
+    try:
+        r = requests.post(f"{API}/bot{TOKEN}/{method}", json=params, timeout=params.get("timeout", 10) + 15)
+        return r.json()
+    except (requests.RequestException, ValueError) as e:
+        print(f"[telegram] {method} falló:", type(e).__name__)
+        return {"ok": False}
+
+
+def send(chat_id, text: str, buttons: list[list[dict]] | None = None) -> None:
+    for n, part in enumerate(chunks := split_message(text)):
+        params = {"chat_id": chat_id, "text": part, "parse_mode": "HTML", "disable_web_page_preview": True}
+        if buttons and n == len(chunks) - 1:
+            params["reply_markup"] = {"inline_keyboard": buttons}
+        _api("sendMessage", **params)
+
+
+def split_message(text: str, limit: int = 3800) -> list[str]:
+    """Telegram admite 4096 caracteres: corta por parrafos para no romper etiquetas HTML."""
+    out, cur = [], ""
+    sep = "\n\n"
+    for block in text.split(sep):
+        if cur and len(cur) + len(block) + 2 > limit:
+            out.append(cur)
+            cur = ""
+        cur = cur + sep + block if cur else block
+    if cur:
+        out.append(cur)
+    return out or [""]
+
+
+def _typing(chat_id) -> None:
+    _api("sendChatAction", chat_id=chat_id, action="typing")
+
+
+def _download_photo(file_id: str) -> bytes | None:
+    info = _api("getFile", file_id=file_id)
+    path = (info.get("result") or {}).get("file_path")
+    if not path:
+        return None
+    try:
+        return requests.get(f"{API}/file/bot{TOKEN}/{path}", timeout=30).content
+    except requests.RequestException:
+        return None
+
+
+# --------------------------------------------------------------- análisis
+
+def _probs(an: dict) -> dict:
+    """Estimacion final (modelo + mercado) para 1/X/2 y dobles oportunidades."""
+    p = an["prediction"]["markets"]
+    fin = {e["market"]: e["p_final"] for e in an["evaluation"]}
+    out = {k: fin.get(k, p.get(k)) for k in ("1", "X", "2") if p.get(k) is not None}
+    if len(out) == 3:
+        out.setdefault("1X", fin.get("1X", out["1"] + out["X"]))
+        out.setdefault("X2", fin.get("X2", out["X"] + out["2"]))
+    return out
+
+
+def _fresh_bp(lg: str, h: str, a: str) -> dict:
+    try:
+        rows = db.get_bp_odds(lg, h, a)
+    except Exception:  # noqa: BLE001
+        return {}
+    return rows[0]["odds"] if rows and rows[0]["age_min"] <= 360 else {}
+
+
+def _main_pick(pr: dict) -> tuple[str, float]:
+    """Seleccion mas razonable para combinar: ganador claro o doble oportunidad."""
+    best = max(("1", "2"), key=lambda k: pr[k])
+    if pr[best] >= 0.55:
+        return best, pr[best]
+    dc = "1X" if pr["1X"] >= pr["X2"] else "X2"
+    return dc, pr[dc]
+
+
+def analyze_fixture(lg: str, f: dict, bank: float, save: bool = False) -> dict | None:
+    h, a = f["home"], f["away"]
+    bp = _fresh_bp(lg, h, a)
+    try:
+        an = service.analyze(lg, h, a, bp, bank, consensus=f.get("consensus") or None,
+                             kickoff=f.get("date"), save=save)
+    except Exception as e:  # noqa: BLE001
+        print("[telegram] análisis falló:", lg, h, a, e)
+        return None
+    pr = _probs(an)
+    if len(pr) < 5:
+        return None
+    code, p = _main_pick(pr)
+    names = an["display"]
+    return {"league": lg, "league_name": config.LEAGUE_BY_KEY[lg]["name"], "home": h, "away": a,
+            "hn": names[h], "an": names[a], "date": f.get("date"), "probs": pr, "bp": bp,
+            "pick": code, "pick_p": p, "pick_name": service.market_name(code, names[h], names[a]),
+            "verdict": an["verdict"], "analysis": an}
+
+
+def upcoming(hours: int = MAX_HOURS, league: str | None = None) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    limit = now + timedelta(hours=hours)
+    keys = [league] if league else [lg["key"] for lg in config.LEAGUES]
+    out = []
+    with ThreadPoolExecutor(6) as ex:
+        weeks = list(ex.map(service._week_cached, keys))
+    for lg, wk in zip(keys, weeks):
+        for f in wk:
+            if f.get("live") or f.get("postponed") or not f.get("date"):
+                continue
+            try:
+                d = pd.to_datetime(f["date"], utc=True).to_pydatetime()
+            except (ValueError, TypeError):
+                continue
+            if now <= d <= limit:
+                out.append((lg, f))
+    return out
+
+
+def candidates(hours: int = MAX_HOURS, league: str | None = None) -> list[dict]:
+    bank = bankroll()
+    fx = upcoming(hours, league)
+    with ThreadPoolExecutor(6) as ex:
+        res = list(ex.map(lambda t: analyze_fixture(t[0], t[1], bank), fx))
+    return sorted([r for r in res if r], key=lambda r: r["date"] or "")
+
+
+def min_odds(p: float) -> float:
+    return round((1 + config.MIN_EDGE) / p, 2) if p > 0 else 0
+
+
+def odd(x: float | None) -> str:
+    return f"{x:.2f}" if x else "?"
+
+
+def build_combo(cands: list[dict], n: int = 3, bank: float | None = None) -> dict | None:
+    """Arma la combinada con las selecciones mas probables (una por partido).
+    La probabilidad conjunta asume partidos independientes."""
+    bank = bank or bankroll()
+    legs = sorted((c for c in cands if c["pick_p"] >= 0.55), key=lambda c: -c["pick_p"])[:n]
+    if len(legs) < 2:
+        return None
+    p = 1.0
+    for c in legs:
+        p *= c["pick_p"]
+    odds = [c["bp"].get(c["pick"]) for c in legs]
+    total = None
+    if all(o and o > 1 for o in odds):
+        total = 1.0
+        for o in odds:
+            total *= o
+        total = round(total, 2)
+    stake = betting.kelly_stake(p, total, bank, cap=COMBO_CAP) if total else 0
+    if stake and bank >= 100_000:
+        stake = max(1000.0, (stake // 1000) * 1000)
+    return {"legs": legs, "p": p, "fair": round(1 / p, 2), "min_total": min_odds(p),
+            "total": total, "edge": round(p * total - 1, 4) if total else None, "stake": stake}
+
+
+# --------------------------------------------------------------- formatos
+
+def fmt_candidate(c: dict) -> str:
+    pr = c["probs"]
+    line = (f"⚽ <b>{esc(c['hn'])} vs {esc(c['an'])}</b> · {local_time(c['date'])}\n"
+            f"   {c100(pr['1'])} / {c100(pr['X'])} / {c100(pr['2'])} de cada 100 (local / empate / visita)\n")
+    v = c["verdict"]
+    if v.get("status") == "apostar":
+        line += (f"   ✅ <b>Apuesta a {esc(v['name'])}</b> a {v['odds']} → {money(v['stake'])}\n"
+                 f"   (calculamos {c100(v['p_ours'])} de 100; la cuota de BetPlay supone {c100(v['p_book'])})\n")
+    elif v.get("status") == "no_apostar":
+        line += f"   ⛔ Con las cuotas de BetPlay no hay ventaja. Lo más probable: {esc(c['pick_name'])}\n"
+    else:
+        line += (f"   👉 Lo más probable: <b>{esc(c['pick_name'])}</b> ({c100(c['pick_p'])} de 100). "
+                 f"Vale la pena si BetPlay paga <b>{odd(min_odds(c['pick_p']))}</b> o más\n")
+    return line
+
+
+def fmt_today(cands: list[dict], hours: int) -> str:
+    if not cands:
+        return f"No encontré partidos en las próximas {hours} horas en las ligas que analizamos."
+    by_lg: dict[str, list] = {}
+    for c in cands:
+        by_lg.setdefault(c["league_name"], []).append(c)
+    parts = [f"<b>Partidos de las próximas {hours} horas</b>\n"]
+    for lg, cs in by_lg.items():
+        parts.append(f"\n🏆 <b>{esc(lg)}</b>\n" + "\n".join(fmt_candidate(c) for c in cs[:8]))
+    vals = sum(c["verdict"].get("status") == "apostar" for c in cands)
+    parts.append(f"\n{'✅ ' + str(vals) + ' con ventaja según las cuotas de BetPlay que trajo la extensión.' if vals else ''}"
+                 "\n<i>Sin cuotas de BetPlay solo puedo decirte la cuota mínima. Abre BetPlay con la extensión "
+                 "o mándame un pantallazo de las cuotas y te digo si vale la pena.</i>")
+    return "\n".join(parts)
+
+
+def fmt_combo(cb: dict | None, n: int) -> str:
+    if not cb:
+        return ("Hoy no hay suficientes partidos claros (55 de cada 100 o más) para armar una combinada. "
+                "Mejor apuesta sencilla o espera.")
+    lines = [f"<b>Combinada de {len(cb['legs'])} más probable</b>\n"]
+    for i, c in enumerate(cb["legs"], 1):
+        o = c["bp"].get(c["pick"])
+        lines.append(f"{i}. {esc(c['hn'])} vs {esc(c['an'])} ({local_time(c['date'])})\n"
+                     f"   → <b>{esc(c['pick_name'])}</b>: {c100(c['pick_p'])} de 100"
+                     + (f" · BetPlay paga {o}" if o else f" · mínima {odd(min_odds(c['pick_p']))}"))
+    lines.append(f"\n🎯 Las {len(cb['legs'])} juntas salen <b>{c100(cb['p'])} de cada 100</b> veces.")
+    if cb["total"]:
+        lines.append(f"BetPlay paga en total <b>{odd(cb['total'])}</b> (lo justo sería {odd(cb['fair'])}).")
+        if cb["stake"]:
+            lines.append(f"✅ Tiene ventaja. Apuesta máximo <b>{money(cb['stake'])}</b> "
+                         f"(combinadas: tope 1% de tu presupuesto).")
+        else:
+            lines.append("⛔ A esa cuota no tiene ventaja: la casa cobra su margen en cada selección.")
+    else:
+        lines.append(f"Vale la pena solo si BetPlay paga <b>{odd(cb['min_total'])}</b> o más en total "
+                     f"(lo justo: {odd(cb['fair'])}). Si paga menos, no conviene.")
+    lines.append("\n<i>Cada selección suma el margen de la casa: una combinada pierde más seguido que "
+                 "una sencilla. Apuesta solo lo que puedas perder.</i>")
+    return "\n".join(lines)
+
+
+def fmt_analysis(c: dict) -> str:
+    an, pr, v = c["analysis"], c["probs"], c["verdict"]
+    h, a = c["home"], c["away"]
+    out = [f"<b>{esc(c['hn'])} vs {esc(c['an'])}</b>",
+           f"{esc(c['league_name'])} · {local_time(c['date'])}" if c["date"] else esc(c["league_name"]), ""]
+    if v.get("status") == "apostar":
+        out += [f"✅ <b>Apuesta a {esc(v['name'])}</b> a {v['odds']} → <b>{money(v['stake'])}</b>",
+                f"Calculamos {c100(v['p_ours'])} de cada 100; la cuota de BetPlay supone {c100(v['p_book'])}. "
+                f"Lo justo sería {v['fair_odds']}."]
+    elif v.get("status") == "no_apostar":
+        cl = v["closest"]
+        out += ["⛔ <b>Mejor no apostar</b>",
+                f"Lo más cercano: {esc(cl['name'])} a {cl['odds']}. Calculamos {c100(cl['p_ours'])} de 100 "
+                f"y la cuota supone {c100(cl['p_book'])}: BetPlay paga poco. "
+                f"Valdría la pena desde {odd(min_odds(cl['p_ours']))}."]
+    else:
+        out += [f"👉 Lo más probable: <b>{esc(c['pick_name'])}</b> ({c100(c['pick_p'])} de 100).",
+                f"Vale la pena si BetPlay paga <b>{odd(min_odds(c['pick_p']))}</b> o más.",
+                "Escríbeme las cuotas (ej. <code>/partido A vs B 2.10 3.20 3.40</code>) o mándame un pantallazo."]
+    out += ["", "<b>Cómo lo vemos (de cada 100)</b>",
+            f"Gana {esc(c['hn'])}: {c100(pr['1'])} · Empate: {c100(pr['X'])} · Gana {esc(c['an'])}: {c100(pr['2'])}"]
+    mk = an["prediction"]["markets"]
+    extra = []
+    if mk.get("OVER_2.5") is not None:
+        extra.append(f"Más de 2.5 goles: {c100(mk['OVER_2.5'])}")
+    if mk.get("BTTS_SI") is not None:
+        extra.append(f"Ambos marcan: {c100(mk['BTTS_SI'])}")
+    if extra:
+        out.append(" · ".join(extra))
+    form = an.get("form", {})
+    for team, name in ((h, c["hn"]), (a, c["an"])):
+        fm = form.get(team) or {}
+        seq = "".join({"G": "🟩", "E": "⬜", "P": "🟥"}.get(x, "") for x in fm.get("racha", ""))
+        if seq:
+            out.append(f"{esc(name)} últimos: {seq} ({fm.get('goles_favor', 0)} goles a favor, "
+                       f"{fm.get('goles_contra', 0)} en contra)")
+    if an.get("h2h"):
+        out.append("Últimos entre ellos: " + ", ".join(
+            f"{esc(an['display'].get(g.get('home'), g.get('home')))} {g.get('hg')}-{g.get('ag')}"
+            for g in an["h2h"][:3]))
+    out.append("\n<i>Ningún pronóstico es seguro. Revisa alineaciones y bajas antes de apostar.</i>")
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------- registro
+
+def _cupones() -> dict:
+    return db.get_setting("tg_cupones") or {}
+
+
+def _set_result(bet_id: int, status: str, profit: float | None = None) -> None:
+    if profit is None:
+        db.settle(bet_id, status, auto=True, any_user=True)
+        return
+    with db.conn() as c:
+        c.execute("UPDATE bets SET status=?, profit=?, auto=1 WHERE id=?", (status, round(profit, 2), bet_id))
+
+
+def _final_status(cp: dict) -> tuple[str | None, float | None]:
+    est = (cp.get("estado") or "").lower()
+    stake, pago = vision.num(cp.get("apuesta")), vision.num(cp.get("pago"))
+    if est == "cobrada" and stake and pago is not None:
+        return ("ganada" if pago >= stake else "perdida"), pago - stake
+    if est == "ganada" and stake and pago:
+        return "ganada", pago - stake
+    if est in ("ganada", "perdida", "nula"):
+        return est, None
+    return None, None
+
+
+def register_coupon(cp: dict) -> dict:
+    """Guarda un cupon leido del pantallazo. Devuelve {"id", "nuevo", "estado", "texto"}."""
+    sels = cp.get("selecciones") or []
+    stake = vision.num(cp.get("apuesta"))
+    odds = vision.num(cp.get("cuota_total"))
+    if not odds and sels:
+        o = 1.0
+        for s in sels:
+            o *= vision.num(s.get("cuota")) or 1
+        odds = round(o, 2) if o > 1 else None
+    if not stake or not odds or not sels:
+        return {"error": "No pude leer la apuesta, la cuota o las selecciones de ese cupón."}
+    legs = []
+    for s in sels:
+        leg = {"local": s.get("local"), "visitante": s.get("visitante"), "seleccion": s.get("seleccion"),
+               "mercado": s.get("mercado"), "cuota": vision.num(s.get("cuota")),
+               "estado": (s.get("estado") or "pendiente").lower()}
+        try:
+            fm = service._find_cached(leg["local"] or "", leg["visitante"] or "")
+        except Exception:  # noqa: BLE001
+            fm = None
+        if fm:
+            leg.update(league=fm["league"], home=fm["home"], away=fm["away"])
+        legs.append(leg)
+    clase = cp.get("clase") or ("Sencilla" if len(legs) == 1 else f"Combinada de {len(legs)}")
+    match = f"{clase}: " + " · ".join(f"{l['local']} - {l['visitante']}" for l in legs)
+    market = " · ".join(str(l.get("seleccion") or l.get("mercado") or "?") for l in legs)
+    cid = str(cp.get("id") or "").strip() or None
+    known = _cupones()
+    bet_id = known.get(cid) if cid else None
+    nuevo = False
+    if bet_id and not any(b["id"] == bet_id for b in db.list_bets()):
+        bet_id = None
+    if not bet_id:
+        bet_id = db.add_bet(match[:300], market[:300], odds, stake, None, None, market_code="CUPON")
+        nuevo = True
+        if cid:
+            known[cid] = bet_id
+            db.set_setting("tg_cupones", known)
+    db.set_setting(f"cupon:{bet_id}", {"legs": legs, "created": datetime.now(COL).isoformat()})
+    status, profit = _final_status(cp)
+    bet = next(b for b in db.list_bets() if b["id"] == bet_id)
+    if status and bet["status"] == "pendiente":
+        _set_result(bet_id, status, profit)
+    else:
+        _watch(bet_id)
+    return {"id": bet_id, "nuevo": nuevo, "estado": status or "pendiente", "clase": clase,
+            "odds": odds, "stake": stake, "legs": legs}
+
+
+def _watch(bet_id: int) -> None:
+    w = set(db.get_setting("tg_watch") or [])
+    w.add(bet_id)
+    db.set_setting("tg_watch", sorted(w))
+
+
+def _leg_score(leg: dict, created: datetime) -> tuple[int, int] | None:
+    """Marcador oficial (ESPN) de una seleccion, o None si aun no hay."""
+    lg = config.LEAGUE_BY_KEY.get(leg.get("league") or "")
+    if not lg or not lg.get("espn"):
+        return None
+    from app.data import espn
+    start = created.date() - timedelta(days=1)
+    end = min(date.today(), created.date() + timedelta(days=10))
+    rows = espn._range(lg["espn"], start, end, workers=4)
+    back = {m["name"]: t for t, m in service.crests(leg["league"]).items()}
+    for r in rows:
+        if not r.get("completed") or r.get("hg") in (None, "") or r.get("ag") in (None, ""):
+            continue
+        if any(w in (r.get("detail") or "").lower() for w in ("penal", "extra")):
+            return None  # se define a mano (el mercado suele ser a 90 minutos)
+        if back.get(r["home"], r["home"]) == leg["home"] and back.get(r["away"], r["away"]) == leg["away"]:
+            return int(r["hg"]), int(r["ag"])
+    return None
+
+
+def settle_coupons() -> int:
+    """Liquida los cupones pendientes cuyas selecciones ya terminaron."""
+    n = 0
+    for b in db.list_bets():
+        if b["status"] != "pendiente" or b.get("market_code") != "CUPON":
+            continue
+        info = db.get_setting(f"cupon:{b['id']}") or {}
+        legs = info.get("legs") or []
+        created = pd.to_datetime(info.get("created") or b["created_at"]).to_pydatetime()
+        changed, states = False, []
+        for leg in legs:
+            if leg.get("estado") in ("pendiente", "en_vivo", None) and leg.get("mercado") and leg.get("home"):
+                try:
+                    sc = _leg_score(leg, created)
+                except Exception:  # noqa: BLE001
+                    sc = None
+                if sc:
+                    won = results.outcome_won(leg["mercado"], *sc)
+                    if won is not None:
+                        leg["estado"] = "ganada" if won else "perdida"
+                        leg["marcador"] = f"{sc[0]}-{sc[1]}"
+                        changed = True
+            states.append(leg.get("estado"))
+        if changed:
+            db.set_setting(f"cupon:{b['id']}", {**info, "legs": legs})
+        if "perdida" in states:
+            _set_result(b["id"], "perdida")
+            n += 1
+        elif states and all(s == "ganada" for s in states):
+            _set_result(b["id"], "ganada")
+            n += 1
+    return n
+
+
+# ------------------------------------------------------------- avisos
+
+def _owner():
+    return CHAT_ID or db.get_setting("tg_owner")
+
+
+def notify_settled() -> None:
+    owner = _owner()
+    if not owner:
+        return
+    watch = set(db.get_setting("tg_watch") or [])
+    bets = db.list_bets()
+    msgs = []
+    for b in bets:
+        if b["status"] == "pendiente":
+            watch.add(b["id"])
+        elif b["id"] in watch:
+            watch.discard(b["id"])
+            icon = {"ganada": "🟢 Ganaste", "perdida": "🔴 Perdiste", "nula": "↩️ Anulada"}.get(b["status"], b["status"])
+            legs = (db.get_setting(f"cupon:{b['id']}") or {}).get("legs") or []
+            det = "".join(f"\n   {'✅' if l.get('estado') == 'ganada' else '❌' if l.get('estado') == 'perdida' else '•'} "
+                          f"{esc(l.get('local'))} - {esc(l.get('visitante'))} {esc(l.get('marcador', ''))}" for l in legs)
+            msgs.append(f"{icon}: {esc(b['match'])}\n   {esc(b['market'])} @ {b['odds']} · "
+                        f"apostaste {money(b['stake'])} → {'+' if b['profit'] >= 0 else ''}{money(b['profit'])}{det}")
+    db.set_setting("tg_watch", sorted(watch))
+    if msgs:
+        st = db.stats()
+        send(owner, "<b>Resultados de tus apuestas</b>\n\n" + "\n\n".join(msgs) +
+             f"\n\nEste mes: {'+' if st['month_profit'] >= 0 else ''}{money(st['month_profit'])}")
+
+
+def background_loop(run_results: bool) -> None:
+    while True:
+        try:
+            if run_results:
+                results.settle_pending()
+            settle_coupons()
+            notify_settled()
+        except Exception as e:  # noqa: BLE001
+            print("[telegram] revisión de resultados falló:", e)
+        time.sleep(600)
+
+
+# ------------------------------------------------------------- comandos
+
+HELP = """<b>Cuota Justa · bot</b>
+Te digo a quién apostar y cuánto, con el porqué. Tú apuestas en BetPlay a mano.
+
+/hoy — partidos de hoy y mañana con lo más probable
+/partido Nacional vs Millonarios — análisis de un partido
+   (agrega las cuotas 1 X 2: <code>/partido Pasto vs Junior 2.90 3.00 2.45</code>)
+/combinada 3 — la doble o triple más probable y si vale la pena
+/pendientes — tus apuestas abiertas (marcar ganada/perdida)
+/resumen — cuánto has ganado o perdido
+/presupuesto 500000 — tu presupuesto para calcular montos
+
+📸 Mándame un <b>pantallazo de BetPlay</b>:
+ • de "Mis apuestas" o tu cupón → lo registro y te aviso al terminar
+ • de una lista de partidos con cuotas → te digo cuáles valen la pena
+
+<i>Ningún sistema gana siempre. Apuesta solo lo que puedas perder. +18.</i>"""
+
+
+def parse_match(text: str) -> tuple[str, str, list[float]] | None:
+    text = text.strip()
+    nums = re.findall(r"(?<![\w.])(\d+[.,]\d+)(?![\w.])", text)
+    odds = [float(n.replace(",", ".")) for n in nums[-3:]] if len(nums) >= 3 else []
+    if odds:
+        text = re.sub(r"(?<![\w.])(\d+[.,]\d+)(?![\w.])", "", text)
+    parts = re.split(r"\s+(?:vs\.?|v|contra|-|–|x)\s+", text, maxsplit=1, flags=re.I)
+    if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+        return None
+    return parts[0].strip(), parts[1].strip(), odds
+
+
+def cmd_partido(chat, arg: str) -> None:
+    pm = parse_match(arg)
+    if not pm:
+        send(chat, "Escríbelo así: <code>/partido Nacional vs Millonarios</code>")
+        return
+    home, away, typed = pm
+    _typing(chat)
+    try:
+        fm = service.find_match(home, away)
+    except ValueError:
+        send(chat, f"No encontré <b>{esc(home)} vs {esc(away)}</b> en las ligas que analizamos "
+                   "(Colombia, 8 ligas europeas, Argentina, Brasil, México y MLS).")
+        return
+    lg, h, a = fm["league"], fm["home"], fm["away"]
+    f = next((x for x in service._week_cached(lg) if x["home"] == h and x["away"] == a), None) or {"home": h, "away": a}
+    if typed:
+        db.save_bp_odds(lg, h, a, dict(zip(("1", "X", "2"), typed)))
+    c = analyze_fixture(lg, {**f, "date": f.get("date") if not f.get("postponed") else None}, bankroll(), save=True)
+    if not c:
+        send(chat, "No pude analizar ese partido ahora. Intenta en un momento.")
+        return
+    buttons = [[{"text": "🧠 Explicar con IA", "callback_data": "ia:" + _put({"c": c})}]]
+    v = c["verdict"]
+    if v.get("status") == "apostar":
+        buttons.append([{"text": f"✅ Ya aposté {money(v['stake'])}", "callback_data": "bet:" + _put({
+            "match": f"{c['hn']} vs {c['an']}", "market": v["name"], "odds": v["odds"], "stake": v["stake"],
+            "p": v["p_ours"], "edge": v.get("edge"), "code": v["market"],
+            "pid": c["analysis"].get("prediction_id")})}])
+    send(chat, fmt_analysis(c), buttons)
+
+
+def cmd_hoy(chat, arg: str) -> None:
+    hours = 12 if "hoy" in arg.lower() else MAX_HOURS
+    send(chat, "🔎 Revisando los partidos… (la primera vez puede tardar 1 o 2 minutos)")
+    cands = candidates(hours)
+    send(chat, fmt_today(cands, hours))
+
+
+def cmd_combinada(chat, arg: str) -> None:
+    n = int(arg) if arg.strip().isdigit() else 3
+    n = max(2, min(n, 4))
+    send(chat, "🔎 Armando la combinada…")
+    cb = build_combo(candidates(MAX_HOURS), n)
+    buttons = None
+    if cb and cb["stake"]:
+        buttons = [[{"text": f"✅ Ya aposté {money(cb['stake'])}", "callback_data": "combo:" + _put({"cb": cb})}]]
+    send(chat, fmt_combo(cb, n), buttons)
+
+
+def cmd_pendientes(chat, _arg: str = "") -> None:
+    pend = [b for b in db.list_bets() if b["status"] == "pendiente"]
+    if not pend:
+        send(chat, "No tienes apuestas abiertas.")
+        return
+    send(chat, f"<b>Tienes {len(pend)} apuesta(s) abierta(s)</b>. Se liquidan solas al terminar el partido "
+               "cuando el partido es de una liga que analizamos; si no, márcalas tú.")
+    for b in pend[:15]:
+        send(chat, f"• {esc(b['match'])}\n  {esc(b['market'])} @ {b['odds']} · {money(b['stake'])}",
+             [[{"text": "🟢 Gané", "callback_data": f"set:{b['id']}:ganada"},
+               {"text": "🔴 Perdí", "callback_data": f"set:{b['id']}:perdida"},
+               {"text": "↩️ Nula", "callback_data": f"set:{b['id']}:nula"},
+               {"text": "🗑", "callback_data": f"del:{b['id']}"}]])
+
+
+def cmd_resumen(chat, _arg: str = "") -> None:
+    s = db.stats()
+    if not s["total"]:
+        send(chat, "Todavía no tienes apuestas registradas. Mándame un pantallazo de tu cupón para empezar.")
+        return
+    sign = lambda x: ("+" if x >= 0 else "") + money(x)  # noqa: E731
+    send(chat, f"<b>Tu resumen</b>\n"
+               f"Apuestas: {s['total']} ({s['pending']} abiertas)\n"
+               f"Terminadas: {s['settled']} · ganadas {s['won']}\n"
+               f"Apostado: {money(s['staked'])}\n"
+               f"Resultado: <b>{sign(s['profit'])}</b> (ROI {s['roi'] * 100:.1f}%)\n"
+               f"Este mes: {sign(s['month_profit'])} en {s['month_settled']} apuestas\n"
+               f"Presupuesto: {money(bankroll())}\n\n"
+               "<i>Un buen mes no prueba nada; mira el resultado de muchas apuestas.</i>")
+
+
+def cmd_presupuesto(chat, arg: str) -> None:
+    v = vision.num(arg)
+    if not v or v < 10000:
+        send(chat, f"Tu presupuesto es {money(bankroll())}. Para cambiarlo: <code>/presupuesto 500000</code>")
+        return
+    db.set_setting("tg_bankroll", v)
+    send(chat, f"Listo: presupuesto {money(v)}. Una apuesta sencilla nunca pasará de {money(v * config.MAX_STAKE_PCT)} "
+               f"y una combinada de {money(v * COMBO_CAP)}.")
+
+
+def handle_photo(chat, msg: dict) -> None:
+    _typing(chat)
+    photo = max(msg["photo"], key=lambda p: p.get("file_size", 0))
+    img = _download_photo(photo["file_id"])
+    if not img:
+        send(chat, "No pude descargar la imagen. Intenta de nuevo.")
+        return
+    data = vision.read_screenshot(img)
+    if data.get("error"):
+        send(chat, esc(data["error"]))
+        return
+    if data.get("tipo") == "cupon":
+        out = []
+        for cp in data.get("cupones") or []:
+            r = register_coupon(cp)
+            if r.get("error"):
+                out.append("⚠️ " + esc(r["error"]))
+                continue
+            legs = "\n".join(f"   • {esc(l['local'])} - {esc(l['visitante'])}: {esc(l.get('seleccion'))}"
+                             + (f" @ {l['cuota']}" if l.get("cuota") else "")
+                             + ("" if l.get("home") else " <i>(liga sin seguimiento: márcala tú)</i>")
+                             for l in r["legs"])
+            est = {"pendiente": "abierta, te aviso al terminar", "ganada": "🟢 ganada",
+                   "perdida": "🔴 perdida", "nula": "anulada"}.get(r["estado"], r["estado"])
+            out.append(f"{'📝 Registré' if r['nuevo'] else '🔄 Actualicé'} tu <b>{esc(r['clase'])}</b> "
+                       f"de {money(r['stake'])} a cuota {r['odds']} ({est}):\n{legs}")
+        send(chat, "\n\n".join(out) or "No encontré cupones en la imagen.")
+        if any("Registré" in o or "Actualicé" in o for o in out):
+            cmd_resumen(chat)
+    elif data.get("tipo") == "cuotas":
+        lines = []
+        bank = bankroll()
+        for p in (data.get("partidos") or [])[:12]:
+            odds = {k: vision.num(v) for k, v in (p.get("cuotas") or {}).items()}
+            odds = {k: v for k, v in odds.items() if v and v > 1}
+            try:
+                q = service.quick(p.get("local") or "", p.get("visitante") or "", odds, save=False, bankroll=bank)
+            except Exception:  # noqa: BLE001
+                q = {"ok": False}
+            name = f"<b>{esc(p.get('local'))} vs {esc(p.get('visitante'))}</b>"
+            if not q.get("ok"):
+                lines.append(f"• {name}: no analizamos esa liga todavía.")
+                continue
+            v, pr = q["verdict"], q["probs"]
+            probs = f"{c100(pr['1'])}/{c100(pr['X'])}/{c100(pr['2'])} de 100"
+            if v["status"] == "apostar":
+                lines.append(f"✅ {name}: apuesta a <b>{esc(v['name'])}</b> a {v['odds']} → {money(v['stake'])} "
+                             f"(calculamos {c100(v['p_ours'])}, la cuota supone {c100(v['p_book'])}) · {probs}")
+            elif v["status"] == "no_apostar":
+                lines.append(f"⛔ {name}: no hay ventaja. {esc(q['pick']['title'])} · {probs}")
+            else:
+                lines.append(f"• {name}: {esc(q['pick']['title'])} · {probs}")
+        send(chat, "<b>Lo que leí de tu pantallazo</b>\n\n" + ("\n\n".join(lines) or "No encontré partidos.") +
+             "\n\n<i>Revisa que las cuotas coincidan con BetPlay antes de apostar.</i>")
+    else:
+        send(chat, "No reconocí esa imagen. Mándame un pantallazo de BetPlay: tu cupón, \"Mis apuestas\" "
+                   "o una lista de partidos con cuotas.")
+
+
+def handle_callback(cq: dict) -> None:
+    chat = cq["message"]["chat"]["id"]
+    data = cq.get("data") or ""
+    _api("answerCallbackQuery", callback_query_id=cq["id"])
+    kind, _, rest = data.partition(":")
+    if kind == "set":
+        bid, status = rest.split(":")
+        try:
+            _set_result(int(bid), status)
+            send(chat, f"Listo, marcada como {status}.")
+            notify_settled()
+        except KeyError:
+            send(chat, "Esa apuesta ya no existe.")
+        return
+    if kind == "del":
+        db.delete(int(rest))
+        send(chat, "Apuesta borrada.")
+        return
+    ctx = _ctx.get(rest)
+    if not ctx:
+        send(chat, "Ese botón ya expiró. Vuelve a pedir el análisis.")
+        return
+    if kind == "ia":
+        _typing(chat)
+        c = ctx["c"]
+        ex = service.explain(c["analysis"])
+        if ex.get("error"):
+            send(chat, esc(ex["error"]))
+            return
+        txt = [f"<b>{esc(ex.get('titular', ''))}</b>", esc(ex.get("resumen", ""))]
+        if ex.get("claves"):
+            txt.append("\n<b>Claves</b>\n" + "\n".join(f"• {esc(k)}" for k in ex["claves"]))
+        if ex.get("revisar"):
+            txt.append("\n<b>Revisa antes de apostar</b>\n" + "\n".join(f"• {esc(k)}" for k in ex["revisar"]))
+        if ex.get("confianza"):
+            txt.append(f"\nConfianza: {esc(ex['confianza'])}")
+        send(chat, "\n".join(txt))
+    elif kind == "bet":
+        bid = db.add_bet(ctx["match"], ctx["market"], ctx["odds"], ctx["stake"], ctx["p"], ctx["edge"],
+                         ctx["code"], ctx["pid"])
+        _watch(bid)
+        send(chat, f"📝 Registrada: {esc(ctx['market'])} @ {ctx['odds']} por {money(ctx['stake'])}. "
+                   "Te aviso cuando termine.")
+    elif kind == "combo":
+        cb = ctx["cb"]
+        cp = {"clase": f"Combinada de {len(cb['legs'])}", "cuota_total": cb["total"], "apuesta": cb["stake"],
+              "selecciones": [{"local": c["hn"], "visitante": c["an"], "seleccion": c["pick_name"],
+                               "mercado": c["pick"], "cuota": c["bp"].get(c["pick"])} for c in cb["legs"]]}
+        r = register_coupon(cp)
+        send(chat, "📝 Combinada registrada. Te aviso cuando terminen los partidos." if not r.get("error")
+             else esc(r["error"]))
+
+
+COMMANDS = {"hoy": cmd_hoy, "partido": cmd_partido, "combinada": cmd_combinada, "pendientes": cmd_pendientes,
+            "resumen": cmd_resumen, "presupuesto": cmd_presupuesto}
+
+
+def _authorized(chat_id, text: str) -> bool:
+    owner = _owner()
+    if owner:
+        return str(chat_id) == str(owner)
+    if text.startswith("/start"):  # el primero que escribe /start queda como dueño
+        db.set_setting("tg_owner", str(chat_id))
+        return True
+    return False
+
+
+def handle_update(upd: dict) -> None:
+    try:
+        if "callback_query" in upd:
+            cq = upd["callback_query"]
+            if _authorized(cq["message"]["chat"]["id"], ""):
+                handle_callback(cq)
+            return
+        msg = upd.get("message") or {}
+        chat = (msg.get("chat") or {}).get("id")
+        if not chat:
+            return
+        text = (msg.get("text") or msg.get("caption") or "").strip()
+        if not _authorized(chat, text):
+            send(chat, "Este bot es privado.")
+            return
+        if msg.get("photo"):
+            handle_photo(chat, msg)
+            return
+        if text.startswith("/"):
+            cmd, _, arg = text[1:].partition(" ")
+            cmd = cmd.split("@")[0].lower()
+            if cmd in ("start", "ayuda", "help"):
+                send(chat, HELP)
+            elif cmd in COMMANDS:
+                COMMANDS[cmd](chat, arg)
+            else:
+                send(chat, "No conozco ese comando. Escribe /ayuda")
+        elif parse_match(text):
+            cmd_partido(chat, text)
+        else:
+            send(chat, "Escríbeme un partido (ej. <i>Nacional vs Millonarios</i>), mándame un pantallazo "
+                       "de BetPlay o usa /ayuda.")
+    except Exception as e:  # noqa: BLE001
+        print("[telegram] error atendiendo mensaje:", repr(e))
+        try:
+            chat = (upd.get("message") or upd.get("callback_query", {}).get("message") or {}).get("chat", {}).get("id")
+            if chat:
+                send(chat, "Algo falló procesando eso. Intenta de nuevo en un momento.")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def poll_forever() -> None:
+    _api("setMyCommands", commands=[
+        {"command": "hoy", "description": "Partidos de hoy y mañana"},
+        {"command": "partido", "description": "Analizar un partido: Nacional vs Millonarios"},
+        {"command": "combinada", "description": "Combinada más probable (2 a 4)"},
+        {"command": "pendientes", "description": "Apuestas abiertas"},
+        {"command": "resumen", "description": "Cuánto llevas ganado o perdido"},
+        {"command": "presupuesto", "description": "Cambiar tu presupuesto"},
+        {"command": "ayuda", "description": "Cómo usar el bot"},
+    ])
+    offset = None
+    while True:
+        r = _api("getUpdates", timeout=50, offset=offset, allowed_updates=["message", "callback_query"])
+        if not r.get("ok"):
+            if r.get("error_code") == 409:
+                print("[telegram] otro proceso ya está usando este bot; reintento en 60 s")
+                time.sleep(60)
+            elif r.get("error_code") == 401:
+                print("[telegram] TELEGRAM_BOT_TOKEN inválido; el bot se detiene")
+                return
+            else:
+                time.sleep(5)
+            continue
+        for upd in r.get("result", []):
+            offset = upd["update_id"] + 1
+            _pool.submit(handle_update, upd)
+
+
+def start(run_results: bool = False) -> bool:
+    """Arranca el bot en hilos de fondo (una sola vez por proceso)."""
+    global _started
+    if not enabled() or _started:
+        return False
+    _started = True
+    threading.Thread(target=poll_forever, daemon=True, name="telegram-poll").start()
+    threading.Thread(target=background_loop, args=(run_results,), daemon=True, name="telegram-avisos").start()
+    print("[telegram] bot activo")
+    return True
+
+
+if __name__ == "__main__":
+    if not enabled():
+        raise SystemExit("Falta TELEGRAM_BOT_TOKEN en el archivo .env (créalo con @BotFather).")
+    with db.conn():
+        pass
+    start(run_results=True)
+    while True:
+        time.sleep(3600)

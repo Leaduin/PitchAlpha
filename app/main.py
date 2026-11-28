@@ -1,28 +1,45 @@
 """API + panel web. Ejecutar:  .venv\\Scripts\\python -m uvicorn app.main:app --reload"""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-
-from contextlib import asynccontextmanager
+from pydantic import BaseModel, Field
 
 from app import backtest, config, db, llm, results, service
+from app.auth import CurrentUser, RequiredUser, uid
 from app.data import api_football, espn
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    results.start_background(10)  # trae resultados reales cada 10 minutos
+    with db.conn():
+        pass  # crea o migra el esquema al arrancar
+    if not config.DISABLE_BACKGROUND:
+        results.start_background(10)  # trae resultados reales cada 10 minutos
+        from app import telegram_bot
+        telegram_bot.start()  # solo si TELEGRAM_BOT_TOKEN esta en .env
     yield
 
 
 app = FastAPI(title="Cuota Justa", lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+_LOCAL_ORIGINS = ["http://localhost:8000", "http://127.0.0.1:8000", "http://localhost:5173"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_LOCAL_ORIGINS + config.ALLOWED_ORIGINS,
+    allow_origin_regex=r"^(chrome-extension|capacitor|ionic)://.*$",
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def _wrap(fn, *a, **kw):
@@ -34,23 +51,29 @@ def _wrap(fn, *a, **kw):
         raise HTTPException(502, str(e))
 
 
+def _can_save(user) -> bool:
+    """Con cuentas activas, solo se guarda lo de usuarios identificados
+    (asi dos desconocidos no mezclan sus registros en un servidor publico)."""
+    return user is not None or not config.auth_enabled()
+
+
 class AnalyzeIn(BaseModel):
     league: str
     home: str
     away: str
     odds: dict[str, float] = {}
-    bankroll: float | None = None
-    w_model: float | None = None
+    bankroll: float | None = Field(None, gt=0, lt=1e12)
+    w_model: float | None = Field(None, ge=0, le=1)
     fixture_id: int | None = None
     consensus: dict[str, float] | None = None
     kickoff: str | None = None
 
 
 class BetIn(BaseModel):
-    match: str
-    market: str
-    odds: float
-    stake: float
+    match: str = Field(max_length=200)
+    market: str = Field(max_length=120)
+    odds: float = Field(gt=1, lt=1000)
+    stake: float = Field(gt=0, lt=1e12)
     model_prob: float | None = None
     edge: float | None = None
     market_code: str | None = None
@@ -61,9 +84,38 @@ class SettleIn(BaseModel):
     status: str
 
 
+class SettingsIn(BaseModel):
+    bankroll: float | None = Field(None, gt=0, lt=1e12)
+    league: str | None = Field(None, max_length=20)
+    theme: str | None = Field(None, max_length=10)
+
+
+# ------------------------------------------------------------------ web / PWA
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/privacidad")
+def privacy():
+    return FileResponse(STATIC / "privacidad.html")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(STATIC / "sw.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "db": "postgres" if db.is_postgres() else "sqlite"}
 
 
 @app.get("/api/status")
@@ -73,8 +125,38 @@ def status():
             "min_edge": config.MIN_EDGE, "kelly_fraction": config.KELLY_FRACTION,
             "max_stake_pct": config.MAX_STAKE_PCT, "xg_weight": config.XG_WEIGHT,
             "w_model": results.current_w_model(),
-            "extension_path": str(config.ROOT / "extension")}
+            "extension_path": str(config.ROOT / "extension"),
+            "auth_enabled": config.auth_enabled(),
+            "supabase_url": config.SUPABASE_URL or None,
+            "supabase_anon_key": config.SUPABASE_ANON_KEY or None}
 
+
+# ------------------------------------------------------------------ cuenta
+
+@app.get("/api/me")
+def me(user: CurrentUser):
+    """Quien soy y mis ajustes. Sin token: modo local."""
+    if user is None:
+        return {"user": None, "auth_enabled": config.auth_enabled(), "settings": {"bankroll": config.BANKROLL}}
+    st = db.get_user_settings(user.id)
+    st.setdefault("bankroll", config.BANKROLL)
+    return {"user": user.public(), "auth_enabled": True, "settings": st}
+
+
+@app.put("/api/me/settings")
+def me_settings(body: SettingsIn, user: RequiredUser):
+    values = {k: v for k, v in body.model_dump().items() if v is not None}
+    return {"settings": db.set_user_settings(user.id, values)}
+
+
+@app.delete("/api/me")
+def me_delete(user: RequiredUser):
+    """Borra todos los datos del usuario en esta app (la cuenta de Google no se toca)."""
+    db.delete_user_data(user.id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ analisis
 
 @app.get("/api/leagues")
 def leagues():
@@ -91,36 +173,39 @@ def ratings(league: str):
     return _wrap(lambda: service.get_model(league)[0].ratings())
 
 
-def _analyze(body: AnalyzeIn, save: bool = True):
+def _analyze(body: AnalyzeIn, user, save: bool = True):
     odds = {k: v for k, v in body.odds.items() if v and v > 1}
     return _wrap(service.analyze, body.league, body.home, body.away, odds,
                  body.bankroll, body.w_model, body.fixture_id, body.consensus,
-                 kickoff=body.kickoff, save=save)
+                 kickoff=body.kickoff, save=save and _can_save(user), user_id=uid(user))
 
 
 @app.post("/api/analyze")
-def analyze(body: AnalyzeIn):
-    return _analyze(body)
+def analyze(body: AnalyzeIn, user: CurrentUser):
+    return _analyze(body, user)
 
 
 @app.post("/api/explain")
-def explain(body: AnalyzeIn):
-    return service.explain(_analyze(body, save=False))
+def explain(body: AnalyzeIn, user: CurrentUser):
+    return service.explain(_analyze(body, user, save=False))
 
 
 @app.get("/api/results")
-def results_report():
-    return _wrap(results.report)
+def results_report(user: CurrentUser):
+    return _wrap(results.report, uid(user))
 
 
 @app.post("/api/results/refresh")
-def results_refresh():
+def results_refresh(user: CurrentUser, x_cron_token: Annotated[str | None, Header()] = None):
+    """La llama el boton de la web, el hilo interno o el cron de GitHub Actions (con token)."""
+    if config.auth_enabled() and user is None and not (config.CRON_TOKEN and x_cron_token == config.CRON_TOKEN):
+        raise HTTPException(401, "Entra con Google o usa el token del cron")
     return _wrap(results.settle_pending)
 
 
 @app.delete("/api/predictions/{pred_id}")
-def delete_prediction(pred_id: int):
-    db.delete_prediction(pred_id)
+def delete_prediction(pred_id: int, user: CurrentUser):
+    db.delete_prediction(pred_id, uid(user))
     return {"ok": True}
 
 
@@ -130,23 +215,24 @@ def week(league: str):
 
 
 class QuickIn(BaseModel):
-    home: str
-    away: str
+    home: str = Field(max_length=120)
+    away: str = Field(max_length=120)
     odds: dict[str, float] = {}
-    bankroll: float | None = None
+    bankroll: float | None = Field(None, gt=0, lt=1e12)
     save: bool = True
     start: str | None = None
 
 
 class QuickBatchIn(BaseModel):
-    items: list[dict]
-    bankroll: float | None = None
+    items: list[dict] = Field(max_length=40)
+    bankroll: float | None = Field(None, gt=0, lt=1e12)
 
 
 @app.post("/api/quick")
-def quick(body: QuickIn):
+def quick(body: QuickIn, user: CurrentUser):
     odds = {k: v for k, v in body.odds.items() if v and v > 1}
-    return _wrap(service.quick, body.home, body.away, odds, body.save, body.bankroll, body.start)
+    return _wrap(service.quick, body.home, body.away, odds, body.save and _can_save(user), body.bankroll,
+                 body.start, user_id=uid(user))
 
 
 @app.post("/api/quick-batch")
@@ -212,24 +298,30 @@ def run_backtest(league: str, season: int | None = None, w_model: float = 0.6,
     return _wrap(backtest.run, code, season, min_edge, w_model, xg_weight=xw)
 
 
+# ------------------------------------------------------------------ apuestas
+
 @app.get("/api/bets")
-def bets():
-    return {"bets": db.list_bets(), "stats": db.stats()}
+def bets(user: CurrentUser):
+    if not _can_save(user):
+        return {"bets": [], "stats": db.stats("__nadie__"), "login_required": True}
+    return {"bets": db.list_bets(uid(user)), "stats": db.stats(uid(user))}
 
 
 @app.post("/api/bets")
-def add_bet(b: BetIn):
+def add_bet(b: BetIn, user: CurrentUser):
+    if not _can_save(user):
+        raise HTTPException(401, "Entra con Google para guardar tus apuestas")
     return {"id": db.add_bet(b.match, b.market, b.odds, b.stake, b.model_prob, b.edge,
-                             b.market_code, b.prediction_id)}
+                             b.market_code, b.prediction_id, user_id=uid(user))}
 
 
 @app.post("/api/bets/{bet_id}/settle")
-def settle(bet_id: int, s: SettleIn):
-    _wrap(db.settle, bet_id, s.status)
+def settle(bet_id: int, s: SettleIn, user: CurrentUser):
+    _wrap(db.settle, bet_id, s.status, user_id=uid(user))
     return {"ok": True}
 
 
 @app.delete("/api/bets/{bet_id}")
-def delete_bet(bet_id: int):
-    db.delete(bet_id)
+def delete_bet(bet_id: int, user: CurrentUser):
+    db.delete(bet_id, uid(user))
     return {"ok": True}
