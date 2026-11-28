@@ -94,7 +94,8 @@ class SettingsIn(BaseModel):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    # no-cache: el navegador revisa siempre si hay versión nueva (si no, tras publicar se ve la vieja)
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/privacidad")
@@ -218,6 +219,20 @@ async def telegram_webhook(request: Request,
         raise HTTPException(403, "No autorizado")
     telegram_bot.submit(await request.json())
     return {"ok": True}
+
+
+@app.get("/api/predictions/{pred_id}/review")
+def prediction_review(pred_id: int, user: CurrentUser):
+    """Despues del partido: por que acertamos o fallamos, con datos del partido real."""
+    from app import review
+    if not _can_save(user):
+        raise HTTPException(401, "Entra con Google para ver tu historial")
+    try:
+        return review.get(pred_id, uid(user))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.delete("/api/predictions/{pred_id}")

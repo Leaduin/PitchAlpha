@@ -313,6 +313,15 @@ def finish_prediction(pred_id: int, hg: int, ag: int) -> None:
                   (hg, ag, _now(), pred_id))
 
 
+def void_prediction(pred_id: int) -> None:
+    """El partido no se jugo (aplazado o cancelado): sale de pendientes sin contar en las estadisticas.
+    Las apuestas automaticas ligadas quedan nulas (se devuelve lo apostado)."""
+    with conn() as c:
+        c.execute("UPDATE predictions SET status='anulado', settled_at=? WHERE id=?", (_now(), pred_id))
+        c.execute("UPDATE bets SET status='nula', profit=0, auto=1 WHERE prediction_id=? AND status='pendiente'",
+                  (pred_id,))
+
+
 def delete_prediction(pred_id: int, user_id: str | None = None, any_user: bool = False) -> None:
     with conn() as c:
         where, params = ("", ()) if any_user else _user_clause(user_id)

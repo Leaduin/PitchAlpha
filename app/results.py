@@ -45,7 +45,7 @@ def settle_pending() -> dict:
 
     with _lock:
         pending = db.pending_predictions()
-        done, discarded, bets_settled, leagues_changed = 0, 0, 0, set()
+        done, discarded, bets_settled, voided, leagues_changed = 0, 0, 0, 0, set()
         now = datetime.now().astimezone()
         today = date.today()
         name_maps: dict[str, dict] = {}
@@ -69,6 +69,7 @@ def settle_pending() -> dict:
                     name_maps[p["league"]] = {}
             back = name_maps[p["league"]]
 
+            matched = False
             for r in rows:
                 if not r.get("completed") or r.get("hg") in (None, "") or r.get("ag") in (None, ""):
                     continue
@@ -84,6 +85,8 @@ def settle_pending() -> dict:
                     break
                 hg, ag = int(r["hg"]), int(r["ag"])
                 db.finish_prediction(p["id"], hg, ag)
+                db.set_setting(f"pred_event:{p['id']}", r["id"])  # para la revision "por que"
+                matched = True
                 done += 1
                 leagues_changed.add(p["league"])
                 for b in db.pending_bets_for(p["id"]):
@@ -92,13 +95,19 @@ def settle_pending() -> dict:
                         db.settle(b["id"], "ganada" if won else "perdida", auto=True, any_user=True)
                         bets_settled += 1
                 break
+            else:
+                # Aplazado o cancelado: 5 dias despues de su fecha (21 si no tenia) sin marcador = no se jugo
+                limit = (kick + timedelta(days=5)) if kick else (created + timedelta(days=21))
+                if not matched and now > limit:
+                    db.void_prediction(p["id"])
+                    voided += 1
 
         # Reentrenar con los resultados nuevos en el proximo analisis
         for key in leagues_changed:
             service._cache.pop(key, None)
         calib = calibrate() if done else db.get_setting("calibration")
-        return {"settled": done, "discarded": discarded, "bets_settled": bets_settled,
-                "pending": len(pending) - done - discarded, "calibration": calib}
+        return {"settled": done, "discarded": discarded, "bets_settled": bets_settled, "voided": voided,
+                "pending": len(pending) - done - discarded - voided, "calibration": calib}
 
 
 def _outcome_idx(hg: int, ag: int) -> int:

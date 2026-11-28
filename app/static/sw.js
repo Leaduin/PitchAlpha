@@ -1,7 +1,7 @@
 // Service worker de Cuota Justa (PWA).
 // Guarda solo la "cáscara" (página, manifest, íconos, fuentes). Nunca guarda /api/*:
 // las cuotas y veredictos siempre vienen frescos del servidor.
-const VERSION = "cj-v1";
+const VERSION = "cj-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/static/icons/icon-192.png", "/static/icons/icon-512.png"];
 
 self.addEventListener("install", e => {
@@ -20,7 +20,7 @@ self.addEventListener("fetch", e => {
 
   // Página principal: red primero (para recibir versiones nuevas), caché si no hay conexión
   if (url.origin === location.origin && (url.pathname === "/" || url.pathname === "/index.html")) {
-    e.respondWith(fetch(e.request).then(r => { caches.open(VERSION).then(c => c.put("/", r.clone())); return r; })
+    e.respondWith(fetch(e.request, {cache: "no-cache"}).then(r => { caches.open(VERSION).then(c => c.put("/", r.clone())); return r; })
       .catch(() => caches.match("/")));
     return;
   }

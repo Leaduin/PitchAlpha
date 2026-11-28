@@ -349,6 +349,32 @@ kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-b
 .meter{height:8px;background:var(--line-2);border-radius:2px;overflow:hidden;margin-top:10px;max-width:420px}
 .meter i{display:block;height:100%;background:var(--ink)}
 .ok-mark{color:var(--pos);font-weight:600}.no-mark{color:var(--neg);font-weight:600}
+/* Revision despues del partido ("¿Por qué?") */
+.why-btn{background:none;border:1px solid var(--line);color:var(--accent-ink);border-radius:999px;padding:3px 10px;font:600 12px var(--sans);cursor:pointer;white-space:nowrap;margin-top:4px}
+.why-btn:hover,.why-btn[aria-expanded="true"]{border-color:var(--accent-ink)}
+tr.rv-row td{padding:0 0 14px;border-top:0}
+.rv{border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:12px;background:var(--surface-2);padding:18px 20px;margin:0 6px;text-align:left}
+.rv.ok,.rv.lucky{border-left-color:var(--pos)}.rv.miss{border-left-color:var(--neg)}.rv.unlucky{border-left-color:var(--warn)}
+.rv-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.rv-head h4{margin:0;font:700 22px/1.1 var(--serif);text-transform:uppercase;letter-spacing:.01em}
+.rv-badge{font:700 12px var(--sans);padding:4px 10px;border-radius:999px;text-transform:uppercase;letter-spacing:.04em}
+.rv.ok .rv-badge,.rv.lucky .rv-badge{background:var(--pos-bg);color:var(--pos)}
+.rv.miss .rv-badge{background:var(--neg-bg);color:var(--neg)}.rv.unlucky .rv-badge{background:var(--line-2);color:var(--warn)}
+.rv-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.rv h5{margin:0 0 8px;font:700 12px var(--sans);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.rv ul{margin:0;padding-left:18px;color:var(--ink-2);font-size:14px;line-height:1.5}.rv li+li{margin-top:4px}
+.rv-score{font:700 34px/1 var(--serif);margin:0 0 8px}.rv-score small{font:500 13px var(--sans);color:var(--muted);margin-left:8px}
+.rv-ev{font-size:13px;color:var(--ink-2);margin:0 0 10px}.rv-ev span{display:inline-block;margin:0 10px 4px 0}
+.rv-stat{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;gap:8px;align-items:center;font-size:12px;margin-top:6px}
+.rv-stat .n{text-align:center;font-weight:700;color:var(--ink)}
+.rv-stat .lbl{grid-column:1/-1;text-align:center;color:var(--muted);margin-bottom:-4px}
+.rv-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;background:var(--line)}
+.rv-bar i{display:block;background:var(--bar-us)}.rv-bar b{display:block;background:var(--bar-book);margin-left:auto}
+.rv-why{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+.rv-bet{margin-top:10px;font-size:13px;color:var(--ink-2)}
+.rv-lesson{margin:14px 0 0;font-size:13px;color:var(--muted);font-style:italic}
+.tag.void{background:var(--line-2);color:var(--muted)}
+@media (max-width:720px){.rv-grid{grid-template-columns:minmax(0,1fr)}.rv{padding:14px;margin:0}}
 .saved-note{font-size:12px;color:var(--muted);margin:10px 0 0}
 .paste{display:flex;gap:8px}
 .paste input{border-style:dashed;background:var(--paper)}
@@ -614,6 +640,22 @@ dialog{background:var(--surface);border-color:var(--line)}
   .gloss{grid-template-columns:1fr}
   .table-wrap{overflow-x:auto}
   .foot{padding:0 16px 30px}
+}
+/* Celular: secciones abajo, al alcance del pulgar (como las apps de apuestas) */
+@media (max-width:720px){
+  .tabs{position:fixed;left:0;right:0;bottom:0;z-index:60;width:100%;height:auto;margin:0;
+    padding:0 2px env(safe-area-inset-bottom);background:var(--surface);border-top:1px solid var(--line);
+    overflow:visible;justify-content:space-around;box-shadow:0 -6px 18px rgba(0,0,0,.25)}
+  .tabs a{flex:1 1 0;min-width:0;justify-content:center;text-align:center;white-space:normal;line-height:1.1;
+    font-size:11.5px;letter-spacing:.03em;padding:12px 2px;min-height:56px;border-bottom:0;margin:0;
+    border-top:3px solid transparent}
+  .tabs a[aria-current="page"]{border-bottom:0;border-top-color:var(--accent)}
+  main{padding-bottom:96px}
+  .foot{padding-bottom:90px}
+  /* el blur del encabezado convierte "fixed" en relativo al encabezado: sin blur en celular */
+  .top{backdrop-filter:none;background:var(--paper)}
+  /* la tabla de resultados se desliza de lado; la explicación queda del ancho de la pantalla */
+  tr.rv-row td>.rv{position:sticky;left:0;width:calc(100vw - 34px);box-sizing:border-box}
 }
 </style>
 </head>
@@ -1635,7 +1677,7 @@ async function loadResults() {
   $("#r-list").innerHTML = `<table><tr><th>Partido</th><th>Liga</th><th>Pronóstico</th><th>Recomendación</th><th class="r">Marcador real</th><th></th></tr>
     ${r.predicciones.map(p => {
       const pr = p.probs, top = ["1", "X", "2"].reduce((a, b) => (pr[a] || 0) >= (pr[b] || 0) ? a : b);
-      const done = p.status === "terminado";
+      const done = p.status === "terminado", voided = p.status === "anulado";
       const real = done ? (p.hg > p.ag ? "1" : p.hg === p.ag ? "X" : "2") : null;
       const mark = ok => ok ? `<span class="ok-mark" title="Acertó">✓</span>` : `<span class="no-mark" title="Falló">✗</span>`;
       return `<tr>
@@ -1643,9 +1685,10 @@ async function loadResults() {
         <td class="muted">${esc(leagueShort(p.league))}</td>
         <td>${esc(mlabel(top, p.home_name, p.away_name))} <span class="muted">${pct(pr[top] || 0)}</span> ${done ? mark(top === real) : ""}</td>
         <td>${p.verdict_market ? `${esc(mlabel(p.verdict_market, p.home_name, p.away_name))} <span class="muted">a ${odd(p.verdict_odds)}</span> ${done ? mark(p.verdict_won) : ""}` : `<span class="muted">No apostar</span>`}</td>
-        <td class="r num">${done ? `<b>${p.hg} – ${p.ag}</b>` : `<span class="tag pend">Pendiente</span>`}</td>
+        <td class="r num">${done ? `<b>${p.hg} – ${p.ag}</b><div><button class="why-btn" data-why="${p.id}" aria-expanded="false">¿Por qué?</button></div>` : voided ? `<span class="tag void" title="Aplazado o cancelado: no cuenta en las estadísticas">No se jugó</span>` : `<span class="tag pend">Pendiente</span>`}</td>
         <td class="r"><button class="x" data-delp="${p.id}" aria-label="Quitar del registro">×</button></td></tr>`;
     }).join("")}</table>`;
+  $$("#r-list [data-why]").forEach(b => b.onclick = () => toggleReview(b));
   $$("#r-list [data-delp]").forEach(b => b.onclick = async () => { if (confirm("¿Quitar este partido del registro de resultados?")) { await api(`/api/predictions/${b.dataset.delp}`, {method: "DELETE"}); loadResults(); } });
 
   const rows = r.calibracion.filter(c => c.veces);
@@ -1654,6 +1697,36 @@ async function loadResults() {
     ${rows.map(c => `<tr><td>${c.rango}</td><td class="r num">${c.veces}</td><td class="r num">${pct(c.predicho)}</td><td class="r num ${Math.abs(c.real - c.predicho) > .1 ? "neg" : ""}">${pct(c.real)}</td></tr>`).join("")}</table>
     <p class="muted" style="font-size:13px;margin:12px 0 0">Si las dos columnas se parecen, los porcentajes son confiables. Las diferencias grandes (en rojo) se corrigen solas a medida que hay más partidos.</p></div>`
     : `<p class="muted" style="font-size:13px;margin-top:14px">Con 10 partidos terminados verás aquí si nuestros porcentajes coinciden con lo que pasa de verdad.</p>`;
+}
+async function toggleReview(btn) {
+  const tr = btn.closest("tr"), next = tr.nextElementSibling;
+  if (next && next.classList.contains("rv-row")) { next.replaceWith(); btn.setAttribute("aria-expanded", "false"); return; }
+  btn.setAttribute("aria-expanded", "true");
+  const row = document.createElement("tr"); row.className = "rv-row";
+  row.innerHTML = `<td colspan="6"><div class="rv"><div class="skel"></div><div class="skel" style="width:60%"></div></div></td>`;
+  tr.after(row);
+  try {
+    const r = await api(`/api/predictions/${btn.dataset.why}/review`);
+    row.querySelector("td").innerHTML = renderReview(r);
+  } catch (e) { row.querySelector("td").innerHTML = `<div class="rv"><p class="err" style="margin:0">${esc(e.message)}</p></div>`; }
+}
+function renderReview(r) {
+  const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
+  const ev = r.events.map(e => `<span>${e.kind === "gol" ? "⚽" : "🟥"} ${esc(e.min)} ${esc(e.player)}${e.pen ? " (penal)" : ""}${e.own ? " (en contra)" : ""} · ${esc(e.side === "home" ? r.home : r.away)}</span>`).join("");
+  const stats = r.stats.map(s => { const t = (s.home + s.away) || 1;
+    return `<div class="rv-stat"><span class="lbl">${esc(s.label)}</span><span class="n">${s.home}</span><div class="rv-bar"><i style="width:${s.home / t * 100}%"></i><b style="width:${s.away / t * 100}%"></b></div><span class="n">${s.away}</span></div>`; }).join("");
+  return `<div class="rv ${r.tone}">
+    <div class="rv-head"><span class="rv-badge">${r.hit ? "✓ Acertamos" : "✗ Fallamos"}</span><h4>${esc(r.title)}</h4></div>
+    <div class="rv-grid">
+      <div><h5>Antes del partido dijimos</h5><ul>${li(r.before)}</ul>
+        ${r.bet ? `<p class="rv-bet"><b>${r.bet.won ? "✓" : "✗"} Recomendación: ${esc(r.bet.market)} a ${odd(r.bet.odds)}.</b> ${esc(r.bet.why)}</p>` : ""}</div>
+      <div><h5>Lo que pasó</h5>
+        <p class="rv-score">${r.hg} – ${r.ag}<small>${esc(r.actual_name)} · le dábamos ${pct(r.p_actual)}</small></p>
+        ${ev ? `<p class="rv-ev">${ev}</p>` : ""}
+        ${r.has_stats ? `<p class="muted" style="font-size:12px;margin:0">${esc(r.home)} (izq.) · ${esc(r.away)} (der.)</p>` + stats : `<p class="muted" style="font-size:13px">ESPN no publicó estadísticas de este partido.</p>`}</div>
+    </div>
+    ${r.reasons.length ? `<div class="rv-why"><h5>Por qué</h5><ul>${li(r.reasons)}</ul></div>` : ""}
+    <p class="rv-lesson">${esc(r.lesson)}</p></div>`;
 }
 $("#r-refresh").onclick = async () => {
   const b = $("#r-refresh"); b.disabled = true; b.textContent = "Buscando…";

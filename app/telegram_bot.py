@@ -497,6 +497,19 @@ def _owner():
     return CHAT_ID or db.get_setting("tg_owner")
 
 
+def _why_line(b: dict) -> str:
+    """Por qué se ganó o se perdió (revisión con las estadísticas reales del partido)."""
+    if not b.get("prediction_id"):
+        return ""
+    try:
+        from app import review
+        r = review.get(int(b["prediction_id"]), b.get("user_id"))
+    except Exception:  # noqa: BLE001 - la revisión es opcional
+        return ""
+    why = (r.get("reasons") or [""])[0]
+    return f"\n   💡 <b>{esc(r['title'])}</b>" + (f"\n   {esc(why)}" if why else "")
+
+
 def notify_settled() -> None:
     owner = _owner()
     if not owner:
@@ -514,7 +527,8 @@ def notify_settled() -> None:
             det = "".join(f"\n   {'✅' if l.get('estado') == 'ganada' else '❌' if l.get('estado') == 'perdida' else '•'} "
                           f"{esc(l.get('local'))} - {esc(l.get('visitante'))} {esc(l.get('marcador', ''))}" for l in legs)
             msgs.append(f"{icon}: {esc(b['match'])}\n   {esc(b['market'])} @ {b['odds']} · "
-                        f"apostaste {money(b['stake'])} → {'+' if b['profit'] >= 0 else ''}{money(b['profit'])}{det}")
+                        f"apostaste {money(b['stake'])} → {'+' if b['profit'] >= 0 else ''}{money(b['profit'])}{det}"
+                        + _why_line(b))
     db.set_setting("tg_watch", sorted(watch))
     if msgs:
         st = db.stats()
