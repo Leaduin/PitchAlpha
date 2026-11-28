@@ -69,9 +69,9 @@ def _model() -> str:
     return _resolved
 
 
-def read_screenshot(image: bytes, mime: str = "image/jpeg") -> dict:
-    """Devuelve el JSON interpretado o {"error": ...}."""
-    if not enabled():
+def read_screenshot(image: bytes, mime: str = "image/jpeg", api_key: str | None = None) -> dict:
+    """Devuelve el JSON interpretado o {"error": ...}. api_key: clave propia (None = servidor)."""
+    if not enabled() and not api_key:
         return {"error": "Falta configurar LLM_API_KEY en el archivo .env"}
     url = f"data:{mime};base64,{base64.b64encode(image).decode()}"
     body = {
@@ -86,7 +86,7 @@ def read_screenshot(image: bytes, mime: str = "image/jpeg") -> dict:
         for wait in (0, 8, 20):  # el plan gratis limita peticiones por minuto
             time.sleep(wait)
             r = requests.post(f"{llm.PROVIDERS[config.LLM_PROVIDER]}/chat/completions",
-                              json=body, headers=llm._headers(), timeout=90)
+                              json=body, headers=llm._headers(api_key), timeout=90)
             if r.status_code != 429:
                 break
         if r.status_code == 429:

@@ -405,7 +405,7 @@ def analyze(league_key: str, home: str, away: str, odds: dict[str, float],
     return result
 
 
-def explain(analysis: dict) -> dict:
+def explain(analysis: dict, api_key: str | None = None) -> dict:
     p = analysis["prediction"]
     disp = analysis.get("display", {})
     f = {disp.get(k, k): v for k, v in analysis["form"].items()}
@@ -477,4 +477,4 @@ def explain(analysis: dict) -> dict:
                 ctx["partido_en_vivo"] = f"{home} {st.get('hg')}-{st.get('ag')} {away}, {st.get('clock')}"
     except Exception:  # noqa: BLE001 - las alineaciones son contexto opcional
         pass
-    return llm.explain(ctx)
+    return llm.explain(ctx, api_key=api_key)

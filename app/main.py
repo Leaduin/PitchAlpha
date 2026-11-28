@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import backtest, config, db, llm, results, service, telegram_bot
+from app import backtest, config, db, llm, quota, results, service, telegram_bot
 from app.auth import CurrentUser, RequiredUser, uid
 from app.data import api_football, espn
 
@@ -139,15 +139,36 @@ def me(user: CurrentUser):
     """Quien soy y mis ajustes. Sin token: modo local."""
     if user is None:
         return {"user": None, "auth_enabled": config.auth_enabled(), "settings": {"bankroll": config.BANKROLL}}
-    st = db.get_user_settings(user.id)
+    st = quota.public_settings(db.get_user_settings(user.id))
     st.setdefault("bankroll", config.BANKROLL)
-    return {"user": user.public(), "auth_enabled": True, "settings": st}
+    return {"user": user.public(), "auth_enabled": True, "settings": st, "ai": quota.status(user)}
 
 
 @app.put("/api/me/settings")
 def me_settings(body: SettingsIn, user: RequiredUser):
     values = {k: v for k, v in body.model_dump().items() if v is not None}
-    return {"settings": db.set_user_settings(user.id, values)}
+    return {"settings": quota.public_settings(db.set_user_settings(user.id, values))}
+
+
+class LlmKeyIn(BaseModel):
+    key: str = Field(min_length=1, max_length=300)
+
+
+@app.get("/api/me/ai")
+def me_ai(user: CurrentUser):
+    """Cupo de IA de hoy y si usa clave propia (nunca devuelve la clave)."""
+    return quota.status(user)
+
+
+@app.put("/api/me/llm-key")
+def me_llm_key(body: LlmKeyIn, user: RequiredUser):
+    """Guarda la clave gratis de Groq de la persona, cifrada. Se prueba antes de guardar."""
+    return quota.save_key(user, body.key)
+
+
+@app.delete("/api/me/llm-key")
+def me_llm_key_delete(user: RequiredUser):
+    return quota.delete_key(user)
 
 
 @app.delete("/api/me")
@@ -188,7 +209,8 @@ def analyze(body: AnalyzeIn, user: CurrentUser):
 
 @app.post("/api/explain")
 def explain(body: AnalyzeIn, user: CurrentUser):
-    return service.explain(_analyze(body, user, save=False))
+    key = quota.key_for(user, "explain")  # cupo diario o clave propia
+    return service.explain(_analyze(body, user, save=False), api_key=key)
 
 
 @app.get("/api/results")

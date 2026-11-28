@@ -907,9 +907,17 @@ dialog{background:var(--surface);border-color:var(--line)}
 <dialog id="dlg-acct"><form method="dialog" class="dlg menu">
   <div class="who" id="acct-who"></div>
   <button class="row" value="budget" type="submit">Cambiar presupuesto</button>
+  <button class="row" value="ai" type="submit" id="acct-ai-row">Tu IA</button>
   <button class="row" value="logout" type="submit">Salir de la cuenta en este dispositivo</button>
   <button class="row danger" value="wipe" type="submit">Borrar todos mis datos de Cuota Justa</button>
   <div class="dlg-actions" style="margin-top:8px"><button class="btn sec" value="cancel">Cerrar</button></div>
+</form></dialog>
+
+<dialog id="dlg-ai"><form method="dialog" class="dlg" style="max-width:460px">
+  <h3>Tu IA</h3>
+  <p class="muted" style="margin:0 0 14px;font-size:14px">Las estadísticas, el veredicto y el monto no usan IA y no tienen límite. La IA solo escribe la "Lectura del partido" y lee pantallazos.</p>
+  <div id="ai-body"></div>
+  <div class="dlg-actions"><button class="btn sec" value="cancel">Cerrar</button></div>
 </form></dialog>
 
 <div class="toast" id="toast" role="status"></div>
@@ -932,7 +940,11 @@ async function api(path, opts = {}) {
   const r = await fetch(path, {...opts, headers});
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && Auth.session) { await Auth.refresh(); }
-  if (!r.ok) throw new Error(data.detail || "Algo salió mal. Intenta de nuevo.");
+  if (!r.ok) {
+    const d = data.detail, err = new Error((d && d.message) || (typeof d === "string" ? d : "") || "Algo salió mal. Intenta de nuevo.");
+    if (d && d.code) err.code = d.code;
+    err.status = r.status; throw err;
+  }
   return data;
 }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), 2400); }
@@ -1190,9 +1202,45 @@ const Auth = {
 $("#dlg-acct").addEventListener("close", () => {
   const v = $("#dlg-acct").returnValue;
   if (v === "budget") $("#budget-btn").click();
+  if (v === "ai") openAI();
   if (v === "logout") Auth.logout();
   if (v === "wipe") Auth.wipe();
 });
+
+/* ---------- Tu IA: cupo diario o clave propia (cifrada en el servidor) ---------- */
+async function openAI() {
+  const dlg = $("#dlg-ai"), body = $("#ai-body");
+  body.innerHTML = `<div class="skel"></div>`; dlg.showModal();
+  let a; try { a = await api("/api/me/ai"); } catch (e) { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  const used = a.used || {}, lim = a.limits || {};
+  const usage = a.unlimited
+    ? `<p style="margin:0 0 12px"><b>Sin límite</b> ${a.own_key ? `· usas tu propia clave <span class="muted">(${esc(a.key_hint || "")})</span>` : a.owner ? "· eres el dueño de la app" : ""}</p>`
+    : `<p style="margin:0 0 6px"><b>Hoy llevas:</b> ${used.explain || 0} de ${lim.explain} explicaciones · ${used.vision || 0} de ${lim.vision} pantallazos</p>
+       <p class="muted" style="margin:0 0 12px;font-size:13px">Se renueva cada día. Con tu propia clave gratis de Groq no tienes límite.</p>`;
+  const form = !a.own_keys_enabled ? `<p class="muted" style="font-size:13px">Las claves propias todavía no están activas en este servidor.</p>`
+    : a.own_key
+    ? `<button class="btn sec" type="button" id="ai-del">Quitar mi clave</button>`
+    : `<details ${a.unlimited ? "" : "open"}><summary style="cursor:pointer;font-weight:600">Usar mi propia clave gratis (2 minutos)</summary>
+        <ol style="font-size:14px;color:var(--ink-2);padding-left:18px;margin:10px 0">
+          <li>Entra a <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> con tu Google.</li>
+          <li>Pulsa <b>Create API Key</b>, ponle un nombre (ej. "Cuota Justa") y copia la clave.</li>
+          <li>Pégala aquí. La probamos antes de guardarla.</li></ol>
+        <label class="lbl" for="ai-key" style="font-size:13px">Tu clave de Groq</label>
+        <div style="display:flex;gap:8px;margin-top:6px"><input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_..." style="flex:1;min-width:0">
+        <button class="btn" type="button" id="ai-save">Guardar</button></div>
+        <p class="muted" style="font-size:12px;margin:8px 0 0">Se guarda cifrada y nunca se vuelve a mostrar completa. Solo se usa para tus análisis. Puedes quitarla cuando quieras.</p>
+       </details>`;
+  body.innerHTML = usage + form;
+  const save = $("#ai-save");
+  if (save) save.onclick = async () => {
+    const k = $("#ai-key").value.trim(); if (!k) return;
+    save.disabled = true; save.textContent = "Probando…";
+    try { await api("/api/me/llm-key", {method: "PUT", body: JSON.stringify({key: k})}); toast("Listo: ahora usas tu propia clave"); openAI(); }
+    catch (e) { toast(e.message); save.disabled = false; save.textContent = "Guardar"; }
+  };
+  const del = $("#ai-del");
+  if (del) del.onclick = async () => { await api("/api/me/llm-key", {method: "DELETE"}); toast("Clave quitada"); openAI(); };
+}
 
 /* ---------- Instalar como app (PWA) ---------- */
 const PWA = {
@@ -1592,7 +1640,12 @@ async function loadReading(body) {
       li.onclick = t; li.onkeydown = e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); t(); } };
     });
   } catch (e) {
-    const box = $("#reading"); if (box) box.innerHTML = `<h3>Lectura del partido</h3><p class="muted" style="margin:0">No disponible en este momento.</p>`;
+    const box = $("#reading"); if (!box) return;
+    if (e.code === "quota") {
+      box.innerHTML = `<h3>Lectura del partido</h3><p style="margin:0 0 12px">${esc(e.message)}</p><button class="btn sec" type="button" onclick="openAI()">Usar mi propia clave</button>`;
+    } else if (e.status === 401) {
+      box.innerHTML = `<h3>Lectura del partido</h3><p class="muted" style="margin:0 0 12px">Entra con Google para ver la lectura escrita por la IA. El pronóstico y el veredicto funcionan sin cuenta.</p><button class="btn sec" type="button" onclick="Auth.login()">Entrar con Google</button>`;
+    } else box.innerHTML = `<h3>Lectura del partido</h3><p class="muted" style="margin:0">No disponible en este momento.</p>`;
   }
 }
 

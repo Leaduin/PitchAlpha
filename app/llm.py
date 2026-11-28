@@ -48,8 +48,8 @@ def enabled() -> bool:
     return bool(config.LLM_API_KEY) and config.LLM_PROVIDER in PROVIDERS
 
 
-def _headers():
-    return {"Authorization": f"Bearer {config.LLM_API_KEY}"}
+def _headers(api_key: str | None = None):
+    return {"Authorization": f"Bearer {api_key or config.LLM_API_KEY}"}
 
 
 def _pick_model() -> str:
@@ -81,8 +81,9 @@ def _parse(text: str) -> dict:
     return {"resumen": text.strip()}
 
 
-def explain(context: dict) -> dict:
-    if not enabled():
+def explain(context: dict, api_key: str | None = None) -> dict:
+    """api_key: clave propia de la persona (None = la del servidor)."""
+    if not enabled() and not api_key:
         return {"error": "Falta configurar LLM_API_KEY en el archivo .env"}
     model = _pick_model()
     body = {
@@ -99,7 +100,7 @@ def explain(context: dict) -> dict:
         body["reasoning_effort"] = "low"
     try:
         r = requests.post(f"{PROVIDERS[config.LLM_PROVIDER]}/chat/completions",
-                          json=body, headers=_headers(), timeout=60)
+                          json=body, headers=_headers(api_key), timeout=60)
         if r.status_code != 200:
             return {"error": f"El servicio de análisis respondió {r.status_code}: {r.text[:200]}"}
         out = _parse(r.json()["choices"][0]["message"]["content"] or "")

@@ -27,6 +27,10 @@ services:
         sync: false
       - key: CRON_TOKEN
         generateValue: true
+      - key: APP_SECRET
+        generateValue: true # cifra las claves propias de IA de cada persona
+      - key: OWNER_EMAILS
+        sync: false         # tu Gmail: sin cupo diario de IA
       - key: TELEGRAM_BOT_TOKEN
         sync: false         # token de @BotFather (el bot se conecta solo por webhook)
       - key: TELEGRAM_CHAT_ID
