@@ -105,7 +105,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse(res);
     } catch (e) {
       const offline = e instanceof TypeError; // fetch falló: servidor apagado
-      sendResponse({ ok: false, offline, error: offline ? "No encuentro PitchAlpha. Ábrela con iniciar.bat (o revisa la dirección en el ícono del balón) y recarga BetPlay." : String(e.message || e) });
+      sendResponse({ ok: false, offline, error: offline ? "No pude hablar con PitchAlpha. Revisa tu internet o la dirección en el ícono del balón, y recarga BetPlay." : String(e.message || e) });
     }
   })();
   return true; // respuesta asíncrona
