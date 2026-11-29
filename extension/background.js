@@ -1,9 +1,11 @@
 // Puente entre BetPlay y la app PitchAlpha (en tu computador o publicada en la nube).
 // Solo habla con la dirección que configuraste en el popup. Nunca envía nada a BetPlay.
-const DEFAULTS = { server: "http://localhost:8000", bankroll: 500000, showList: true, enabled: true };
+const DEFAULTS = { server: "https://cuota-justa-dfav.onrender.com", bankroll: 500000, showList: true, enabled: true };
 
 chrome.runtime.onInstalled.addListener(async () => {
   const cur = await chrome.storage.sync.get(DEFAULTS);
+  // Antes la dirección por defecto era tu computador; ahora es la nube (funciona con el PC apagado)
+  if (/^http:\/\/(localhost|127\.0\.0\.1):8000\/?$/.test(cur.server || "")) cur.server = DEFAULTS.server;
   await chrome.storage.sync.set(cur);
 });
 

@@ -1,11 +1,11 @@
 // PitchAlpha para BetPlay
-// Lee las cuotas que ya ves en pantalla, le pregunta a la app PitchAlpha (en tu computador)
+// Lee las cuotas que ya ves en pantalla, le pregunta a la app PitchAlpha (en la nube o en tu computador)
 // y muestra a quién apostar. Nunca hace clic en apuestas ni toca tu cuenta.
 (() => {
   if (window.__cuotaJusta) return;
   window.__cuotaJusta = true;
 
-  const DEFAULTS = { server: "http://localhost:8000", bankroll: 500000, showList: true, enabled: true };
+  const DEFAULTS = { server: "https://cuota-justa-dfav.onrender.com", bankroll: 500000, showList: true, enabled: true };
   const S = { settings: { ...DEFAULTS }, cache: new Map(), inflight: new Set(), eventSig: null, eventData: null,
               mc: null, minimized: false, offline: false };
 

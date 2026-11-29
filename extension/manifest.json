@@ -2,13 +2,13 @@
   "manifest_version": 3,
   "name": "PitchAlpha para BetPlay",
   "short_name": "PitchAlpha",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Mientras navegas BetPlay, te dice a quién apostar (o si no conviene), cuánto y por qué. Funciona con la app PitchAlpha en tu computador o en la nube.",
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "action": { "default_popup": "popup.html", "default_title": "PitchAlpha" },
   "background": { "service_worker": "background.js" },
   "permissions": ["storage", "identity"],
-  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
+  "host_permissions": ["https://cuota-justa-dfav.onrender.com/*", "http://localhost/*", "http://127.0.0.1/*"],
   "optional_host_permissions": ["https://*/*"],
   "content_scripts": [
     {
