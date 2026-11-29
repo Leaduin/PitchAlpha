@@ -20,6 +20,10 @@ BANKROLL = float(os.getenv("BANKROLL", "500000"))
 KELLY_FRACTION = float(os.getenv("KELLY_FRACTION", "0.25"))
 MAX_STAKE_PCT = float(os.getenv("MAX_STAKE_PCT", "0.03"))
 MIN_EDGE = float(os.getenv("MIN_EDGE", "0.05"))
+# Referencia Pinnacle (The Odds API). Ventaja minima frente a su cuota justa para recomendar.
+SHARP_MIN_EDGE = float(os.getenv("SHARP_MIN_EDGE", "0.03"))
+# El modelo solo NO le gano al mercado en el backtest (-10%): sin Pinnacle no se recomienda apostar.
+MODEL_ONLY_BETS = os.getenv("MODEL_ONLY_BETS", "0") == "1"
 # Peso del xG por tiros frente a los goles reales al entrenar (0 = solo goles)
 XG_WEIGHT = float(os.getenv("XG_WEIGHT", "0.5"))
 

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app import backtest, config, db, llm, quota, results, service, telegram_bot
 from app.auth import CurrentUser, RequiredUser, uid
-from app.data import api_football, espn
+from app.data import api_football, espn, sharp
 
 
 def _keep_awake() -> None:
@@ -149,7 +149,8 @@ def health():
 def status():
     return {"llm": llm.enabled(), "llm_provider": config.LLM_PROVIDER,
             "api_football": api_football.enabled(), "bankroll": config.BANKROLL,
-            "min_edge": config.MIN_EDGE, "kelly_fraction": config.KELLY_FRACTION,
+            "min_edge": config.MIN_EDGE, "sharp_min_edge": config.SHARP_MIN_EDGE,
+            "sharp_enabled": sharp.enabled(), "sharp_quota": sharp.quota().get("remaining"), "kelly_fraction": config.KELLY_FRACTION,
             "max_stake_pct": config.MAX_STAKE_PCT, "xg_weight": config.XG_WEIGHT,
             "w_model": results.current_w_model(),
             "extension_path": str(config.ROOT / "extension"),

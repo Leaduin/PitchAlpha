@@ -268,8 +268,20 @@ def candidates(hours: int = MAX_HOURS, league: str | None = None) -> list[dict]:
     return sorted([r for r in res if r], key=lambda r: r["date"] or "")
 
 
-def min_odds(p: float) -> float:
-    return round((1 + config.MIN_EDGE) / p, 2) if p > 0 else 0
+def min_odds(p: float, sharp: bool = False) -> float:
+    thr = config.SHARP_MIN_EDGE if sharp else config.MIN_EDGE
+    return round((1 + thr) / p, 2) if p > 0 else 0
+
+
+NO_REF = ("ℹ️ Solo pronóstico: para esta liga no tenemos la cuota de Pinnacle para comparar, "
+          "y nuestro modelo solo no basta para recomendarte apostar.")
+
+
+def _why_bet(v: dict) -> str:
+    """El porqué de una recomendación, con la referencia de Pinnacle."""
+    ref = f" (cuota justa {v['fair_odds']})" if v.get("fair_odds") else ""
+    return (f"Pinnacle, la casa más precisa del mundo, le da {c100(v['p_ours'])} de cada 100{ref}; "
+            f"la cuota de BetPlay supone {c100(v['p_book'])}: BetPlay paga de más.")
 
 
 def odd(x: float | None) -> str:
@@ -309,7 +321,9 @@ def fmt_candidate(c: dict) -> str:
     v = c["verdict"]
     if v.get("status") == "apostar":
         line += (f"   ✅ <b>Apuesta a {esc(v['name'])}</b> a {v['odds']} → {money(v['stake'])}\n"
-                 f"   (calculamos {c100(v['p_ours'])} de 100; la cuota de BetPlay supone {c100(v['p_book'])})\n")
+                 f"   (Pinnacle le da {c100(v['p_ours'])} de 100; la cuota de BetPlay supone {c100(v['p_book'])})\n")
+    elif v.get("status") == "no_apostar" and v.get("reason") == "sin_referencia":
+        line += f"   ℹ️ Solo pronóstico. Lo más probable: {esc(c['pick_name'])}\n"
     elif v.get("status") == "no_apostar":
         line += f"   ⛔ Con las cuotas de BetPlay no hay ventaja. Lo más probable: {esc(c['pick_name'])}\n"
     else:
@@ -367,14 +381,15 @@ def fmt_analysis(c: dict) -> str:
            f"{esc(c['league_name'])} · {local_time(c['date'])}" if c["date"] else esc(c["league_name"]), ""]
     if v.get("status") == "apostar":
         out += [f"✅ <b>Apuesta a {esc(v['name'])}</b> a {v['odds']} → <b>{money(v['stake'])}</b>",
-                f"Calculamos {c100(v['p_ours'])} de cada 100; la cuota de BetPlay supone {c100(v['p_book'])}. "
-                f"Lo justo sería {v['fair_odds']}."]
+                _why_bet(v)]
+    elif v.get("status") == "no_apostar" and v.get("reason") == "sin_referencia":
+        out += [f"👉 Lo más probable: <b>{esc(c['pick_name'])}</b> ({c100(c['pick_p'])} de 100).", NO_REF]
     elif v.get("status") == "no_apostar":
         cl = v["closest"]
         out += ["⛔ <b>Mejor no apostar</b>",
-                f"Lo más cercano: {esc(cl['name'])} a {cl['odds']}. Calculamos {c100(cl['p_ours'])} de 100 "
-                f"y la cuota supone {c100(cl['p_book'])}: BetPlay paga poco. "
-                f"Valdría la pena desde {odd(min_odds(cl['p_ours']))}."]
+                f"Lo más cercano: {esc(cl['name'])} a {cl['odds']}. Pinnacle le da {c100(cl['p_ours'])} de 100 "
+                f"y la cuota de BetPlay supone {c100(cl['p_book'])}: BetPlay paga poco. "
+                f"Valdría la pena desde {odd(min_odds(cl['p_ours'], True))}."]
     else:
         out += [f"👉 Lo más probable: <b>{esc(c['pick_name'])}</b> ({c100(c['pick_p'])} de 100).",
                 f"Vale la pena si BetPlay paga <b>{odd(min_odds(c['pick_p']))}</b> o más.",
@@ -832,7 +847,9 @@ def handle_photo(chat, msg: dict) -> None:
             probs = f"{c100(pr['1'])}/{c100(pr['X'])}/{c100(pr['2'])} de 100"
             if v["status"] == "apostar":
                 lines.append(f"✅ {name}: apuesta a <b>{esc(v['name'])}</b> a {v['odds']} → {money(v['stake'])} "
-                             f"(calculamos {c100(v['p_ours'])}, la cuota supone {c100(v['p_book'])}) · {probs}")
+                             f"(Pinnacle le da {c100(v['p_ours'])}, la cuota supone {c100(v['p_book'])}) · {probs}")
+            elif v["status"] == "no_apostar" and v.get("reason") == "sin_referencia":
+                lines.append(f"ℹ️ {name}: solo pronóstico. {esc(q['pick']['title'])} · {probs}")
             elif v["status"] == "no_apostar":
                 lines.append(f"⛔ {name}: no hay ventaja. {esc(q['pick']['title'])} · {probs}")
             else:

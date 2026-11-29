@@ -6,7 +6,7 @@ import time
 import pandas as pd
 
 from app import betting, config, db, llm
-from app.data import api_football, espn, fixtures, historical, names
+from app.data import api_football, espn, fixtures, historical, names, sharp
 from app.model import xg
 from app.model.dixon_coles import DixonColes
 
@@ -181,19 +181,20 @@ def quick(home: str, away: str, odds: dict[str, float], save: bool = False,
                 "title": f"Favorito: {team}" if pr[fav] >= 0.5 else f"Ligera ventaja para {team}"}
     cr = crests(lg)
     lgname = config.LEAGUE_BY_KEY[lg]["name"]
-    verdict = {"status": v["status"]}
+    verdict = {"status": v["status"], "source": v.get("source", "modelo")}
     if v["status"] == "apostar":
-        verdict.update({k: v[k] for k in ("market", "name", "odds", "stake", "pct_bankroll", "p_ours", "p_book", "fair_odds")})
+        verdict.update({k: v[k] for k in ("market", "name", "odds", "stake", "pct_bankroll", "p_ours", "p_book", "fair_odds", "ref_odds")})
     elif v["status"] == "no_apostar":
         c = v["closest"]
-        verdict.update({"closest": c["name"], "odds": c["odds"], "p_ours": c["p_ours"],
-                        "min_odds": round((1 + config.MIN_EDGE) / c["p_ours"], 2)})
+        thr = config.SHARP_MIN_EDGE if v.get("source") == "pinnacle" else config.MIN_EDGE
+        verdict.update({"closest": c["name"], "odds": c["odds"], "p_ours": c["p_ours"], "reason": v.get("reason"),
+                        "ref_odds": c.get("ref_odds"), "min_odds": round((1 + thr) / c["p_ours"], 2)})
     return {
         "ok": True, "league": lg, "league_name": lgname, "home": h, "away": a,
         "home_name": dh, "away_name": da,
         "home_logo": _espn_logo((cr.get(h) or {}).get("logo")), "away_logo": _espn_logo((cr.get(a) or {}).get("logo")),
         "verdict": verdict, "probs": {k: round(x, 4) for k, x in pr.items()}, "pick": pick,
-        "prediction_id": an.get("prediction_id"),
+        "prediction_id": an.get("prediction_id"), "reference": an.get("reference"),
     }
 
 
@@ -354,18 +355,40 @@ def market_name(mkt: str, home: str, away: str) -> str:
             "1X": f"{home} o empate", "X2": f"{away} o empate"}.get(mkt, betting.label(mkt))
 
 
-def _verdict(evals: list[dict], bankroll: float, home: str, away: str) -> dict:
+def apply_reference(evals: list[dict], ref: dict | None, bankroll: float) -> list[dict]:
+    """Con Pinnacle: la probabilidad es la de su cuota justa y solo hay valor si BetPlay paga más.
+    Sin Pinnacle: el modelo informa quién es más probable, pero no recomienda apostar
+    (en el backtest el modelo solo perdía frente al mercado)."""
+    for e in evals:
+        if ref and e["market"] in ref["fair"]:
+            p = ref["fair"][e["market"]]
+            ed = p * e["odds"] - 1
+            ok = ed >= config.SHARP_MIN_EDGE
+            e.update(p_market=p, p_final=p, fair_odds=round(1 / p, 2), edge=round(ed, 4), value=ok,
+                     stake=betting.kelly_stake(p, e["odds"], bankroll) if ok else 0.0,
+                     source="pinnacle", ref_odds=ref["odds"].get(e["market"]))
+        else:
+            e["source"] = "modelo"
+            if ref or not config.MODEL_ONLY_BETS:
+                e.update(value=False, stake=0.0)
+    return sorted(evals, key=lambda r: -r["edge"])
+
+
+def _verdict(evals: list[dict], bankroll: float, home: str, away: str, ref: dict | None = None) -> dict:
     if not evals:
         return {"status": "sin_cuotas"}
     best = next((e for e in evals if e["value"]), None)
-    closest = evals[0]
+    closest = next((e for e in evals if e["market"] in ("1", "X", "2")), evals[0])
+    source = "pinnacle" if ref else "modelo"
     if not best:
-        return {"status": "no_apostar", "closest": {
+        return {"status": "no_apostar", "source": source,
+                "reason": None if ref or config.MODEL_ONLY_BETS else "sin_referencia",
+                "closest": {
             "name": market_name(closest["market"], home, away), "odds": closest["odds"],
             "p_ours": closest["p_final"], "p_book": round(1 / closest["odds"], 4),
-            "fair_odds": closest["fair_odds"]}}
+            "fair_odds": closest["fair_odds"], "ref_odds": closest.get("ref_odds")}}
     return {
-        "status": "apostar",
+        "status": "apostar", "source": best.get("source", source), "ref_odds": best.get("ref_odds"),
         "market": best["market"], "name": market_name(best["market"], home, away),
         "odds": best["odds"], "stake": best["stake"],
         "pct_bankroll": round(best["stake"] / bankroll, 4) if bankroll else 0,
@@ -395,6 +418,13 @@ def analyze(league_key: str, home: str, away: str, odds: dict[str, float],
         cr = {}
     dh, da = (cr.get(home, {}).get("name") or home), (cr.get(away, {}).get("name") or away)
     evals = betting.evaluate(pred["markets"], odds, bankroll, w_model=w_model, reference_odds=consensus)
+    ref = None
+    if sharp.enabled() and sharp.supported(league_key):
+        try:
+            ref = sharp.for_match(league_key, [home, dh], [away, da], kickoff)
+        except Exception:  # noqa: BLE001 - la referencia es opcional
+            ref = None
+    evals = apply_reference(evals, ref, bankroll)
     for e in evals:
         e["name"] = market_name(e["market"], dh, da)
         if bankroll >= 100_000 and e["stake"]:
@@ -405,7 +435,10 @@ def analyze(league_key: str, home: str, away: str, odds: dict[str, float],
         "prediction": pred,
         "fair_odds": {k: round(1 / v, 2) for k, v in pred["markets"].items() if v > 0},
         "evaluation": evals,
-        "verdict": _verdict(evals, bankroll, dh, da),
+        "verdict": _verdict(evals, bankroll, dh, da, ref),
+        "reference": ({"source": "Pinnacle", "odds": ref["odds"], "fair": ref["fair"], "updated": ref.get("updated")}
+                      if ref else None),
+        "reference_supported": sharp.enabled() and sharp.supported(league_key),
         "display": {home: dh, away: da},
         "form": {home: team_form(df, home), away: team_form(df, away)},
         "h2h": head_to_head(df, home, away),

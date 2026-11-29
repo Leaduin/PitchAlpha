@@ -1575,7 +1575,7 @@ function verdictHTML(a) {
   const v = a.verdict, p = a.prediction;
   if (v.status === "apostar") {
     const back = v.stake * v.odds;
-    const rows = [["Nuestro cálculo", v.p_ours, "var(--bar-us)"], ["Lo que paga BetPlay", v.p_book, "var(--bar-book)"]];
+    const rows = [[v.source === "pinnacle" ? "Pinnacle (cuota justa)" : "Nuestro cálculo", v.p_ours, "var(--bar-us)"], ["Lo que paga BetPlay", v.p_book, "var(--bar-book)"]];
     if (v.p_consensus) rows.push(["Otras casas", v.p_consensus, "var(--bar-cons)"]);
     return `<div class="verdict go" id="verdict">
       <div class="v-top go"><p class="eyebrow">Veredicto</p><h2>${v.market === "1" || v.market === "1X" ? crest(p.home, 44) : v.market === "2" || v.market === "X2" ? crest(p.away, 44) : ""}Apuesta a <span class="go-c">${esc(v.name)}</span></h2></div>
@@ -1584,7 +1584,8 @@ function verdictHTML(a) {
         <div class="amount"><div class="eyebrow">Apuesta sugerida</div><div class="big">${money(v.stake)}</div>
           <p>${(v.pct_bankroll * 100).toFixed(1)}% de tu presupuesto · cuota ${odd(v.odds)}<br>Si aciertas recibes <b class="num">${money(back)}</b></p></div>
         <div>
-          <p class="explain">Calculamos que <b>${esc(v.name.replace(/^Gana /, ""))}${v.market === "1" || v.market === "2" ? " gana" : ""}</b> ${v.market === "1" || v.market === "2" ? "" : "ocurre "}<b>${c100(v.p_ours)} de cada 100</b> veces. La cuota de BetPlay supone solo <b>${c100(v.p_book)} de cada 100</b>.${Math.abs(c100(v.p_model) - c100(v.p_ours)) >= 2 ? ` <span class="muted">(Las estadísticas solas dicen ${c100(v.p_model)}; lo ajustamos a ${c100(v.p_ours)} teniendo en cuenta lo que opina el mercado, para no confiarnos de más.)</span>` : ""} Esa diferencia es tu ventaja: para que fuera un precio justo, BetPlay debería pagar ${odd(v.fair_odds)}, y está pagando ${odd(v.odds)}.</p>
+          ${v.source === "pinnacle" ? `<p class="explain">Pinnacle, la casa de apuestas más precisa del mundo, da <b>${c100(v.p_ours)} de cada 100</b> a <b>${esc(v.name)}</b> (su cuota justa, sin margen, es ${odd(v.fair_odds)}). BetPlay paga <b>${odd(v.odds)}</b>, que supone solo ${c100(v.p_book)} de cada 100: <b>paga de más</b>. En pruebas con más de 8.000 partidos, apostar solo en estos casos le ganó al mercado.</p>` : ""}
+          <p class="explain" ${v.source === "pinnacle" ? "hidden" : ""}>Calculamos que <b>${esc(v.name.replace(/^Gana /, ""))}${v.market === "1" || v.market === "2" ? " gana" : ""}</b> ${v.market === "1" || v.market === "2" ? "" : "ocurre "}<b>${c100(v.p_ours)} de cada 100</b> veces. La cuota de BetPlay supone solo <b>${c100(v.p_book)} de cada 100</b>.${Math.abs(c100(v.p_model) - c100(v.p_ours)) >= 2 ? ` <span class="muted">(Las estadísticas solas dicen ${c100(v.p_model)}; lo ajustamos a ${c100(v.p_ours)} teniendo en cuenta lo que opina el mercado, para no confiarnos de más.)</span>` : ""} Esa diferencia es tu ventaja: para que fuera un precio justo, BetPlay debería pagar ${odd(v.fair_odds)}, y está pagando ${odd(v.odds)}.</p>
           <div class="cmp">${rows.map(([l, val, col]) => `<div class="cmp-row"><span>${l}</span><div class="track"><div class="fill" style="width:${val * 100}%;background:${col}"></div></div><span class="v num">${pct(val)}</span></div>`).join("")}</div>
         </div>
       </div>
@@ -1595,13 +1596,20 @@ function verdictHTML(a) {
       <p class="muted" style="margin:0;padding:0 24px 22px;font-size:13px">En BetPlay busca ${esc(tn(p.home))} vs ${esc(tn(p.away))}, elige <b>${esc(v.name)}</b> con cuota ${odd(v.odds)} o más, y apuesta ${money(v.stake)}. Si la cuota bajó, vuelve a revisar aquí. Una apuesta con ventaja también se puede perder: lo que cuenta es el resultado de muchas.</p>
     </div>`;
   }
+  if (v.status === "no_apostar" && v.reason === "sin_referencia") {
+    const k = pickInfo(p);
+    return `<div class="verdict" id="verdict">
+      <div class="v-top no"><p class="eyebrow">Solo pronóstico</p><h2>${k.team ? crest(k.team, 44) : ""}${esc(k.title)}</h2></div>
+      <div class="v-grid" style="grid-template-columns:1fr"><div><p class="explain">${esc(k.text)}</p>
+        <p class="muted" style="margin:0;font-size:14px">Para esta liga no tenemos la cuota de Pinnacle (la casa más precisa) para comparar. Nuestro modelo solo no le ha ganado al mercado en las pruebas, así que aquí no te recomendamos apostar: úsalo para saber quién es más probable.</p></div></div></div>`;
+  }
   if (v.status === "no_apostar") {
-    const c = v.closest, minOdds = (1 + S.status.min_edge) / c.p_ours;
+    const c = v.closest, minOdds = (1 + (v.source === "pinnacle" ? (S.status.sharp_min_edge || 0.03) : S.status.min_edge)) / c.p_ours;
     return `<div class="verdict" id="verdict">
       <div class="v-top no"><p class="eyebrow">Veredicto</p><h2>Mejor no apostar en este partido</h2></div>
       ${pickStrip(p, v)}
       <div class="v-grid" style="grid-template-columns:1fr">
-        <div><p class="explain">Ninguna de las cuotas que escribiste paga lo suficiente. La más cercana es <b>${esc(c.name)}</b>: BetPlay paga <b>${odd(c.odds)}</b> y nuestros números dicen que ocurre ${c100(c.p_ours)} de cada 100 veces. Para que valga la pena, debería pagar <b>${odd(minOdds)} o más</b>.</p>
+        <div><p class="explain">Ninguna de las cuotas que escribiste paga lo suficiente. La más cercana es <b>${esc(c.name)}</b>: BetPlay paga <b>${odd(c.odds)}</b> y ${v.source === "pinnacle" ? "según Pinnacle (la casa más precisa)" : "nuestros números dicen que"} ocurre ${c100(c.p_ours)} de cada 100 veces. Para que valga la pena, debería pagar <b>${odd(minOdds)} o más</b>.</p>
           <p class="muted" style="margin:0;font-size:14px">No apostar también es una buena decisión: así cuidas tu presupuesto para cuando sí haya ventaja. Si la cuota sube antes del partido, vuelve a revisar.</p></div>
       </div></div>`;
   }

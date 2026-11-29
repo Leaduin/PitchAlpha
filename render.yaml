@@ -15,6 +15,8 @@ services:
         sync: false         # se pega a mano en el panel de Render
       - key: API_FOOTBALL_KEY
         sync: false
+      - key: ODDS_API_KEY
+        sync: false         # The Odds API (Pinnacle), plan gratis
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY

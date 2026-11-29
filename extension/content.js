@@ -100,10 +100,13 @@
     if (v.status === "apostar") {
       badge = makeBadge("go", `Apostar ${esc(money(v.stake))}`,
         `PitchAlpha: ${v.name} a ${odd(v.odds)} · apuesta ${money(v.stake)}\n` +
-        `Calculamos ${Math.round(v.p_ours * 100)} de cada 100; BetPlay supone ${Math.round(v.p_book * 100)}.\n` +
+        `Pinnacle (la casa más precisa) le da ${Math.round(v.p_ours * 100)} de cada 100; BetPlay supone ${Math.round(v.p_book * 100)}: paga de más.\n` +
         `${r.pick.title} · Local/Empate/Visitante: ${probsTxt}\nToca para ver el análisis completo.`);
       const idx = { "1": 0, "X": 1, "2": 2 }[v.market];
       if (idx != null) g.btns[idx]?.classList.add("cj-value");
+    } else if (v.reason === "sin_referencia") {
+      badge = makeBadge("no", "Solo pronóstico",
+        `PitchAlpha: ${r.pick.title}. Local/Empate/Visitante: ${probsTxt}\nPara esta liga no tenemos la cuota de Pinnacle para comparar, así que no te recomendamos apostar.\nToca para ver el análisis completo.`);
     } else {
       badge = makeBadge("no", "No apostar",
         `PitchAlpha: ninguna cuota paga lo suficiente.\n${r.pick.title} · Local/Empate/Visitante: ${probsTxt}\nToca para ver el análisis completo.`);
@@ -263,7 +266,7 @@
     ensurePanel();
     const shell = inner => `<style>${PANEL_CSS}</style>${inner}`;
     if (S.minimized && !d.loading) {
-      const label = d.ok && d.verdict ? (d.verdict.status === "apostar" ? `Apostar: <b>${esc(d.verdict.name.replace(/^Gana /, ""))}</b>` : "Sin valor: <b>no apostar</b>") : "PitchAlpha";
+      const label = d.ok && d.verdict ? (d.verdict.status === "apostar" ? `Apostar: <b>${esc(d.verdict.name.replace(/^Gana /, ""))}</b>` : d.verdict.reason === "sin_referencia" ? `<b>${esc(d.pick.title)}</b>` : "Sin valor: <b>no apostar</b>") : "PitchAlpha";
       root.innerHTML = shell(`<div class="pill" id="open"><span class="ball"></span>${label}</div>`);
       root.getElementById("open").onclick = () => { S.minimized = false; chrome.storage.local.set({ minimized: false }); renderPanel(d); };
       return;
@@ -283,7 +286,10 @@
       if (v.status === "apostar") {
         verdict = `<div class="v go"><div class="eb">Veredicto</div><div class="big">Apuesta a <b>${esc(v.name)}</b></div>
           <div class="amt"><span class="m">${money(v.stake)}</span><small>cuota ${odd(v.odds)} · ${(v.pct_bankroll * 100).toFixed(1)}% de tu presupuesto<br>Si aciertas recibes ${money(v.stake * v.odds)}</small></div>
-          <p class="ex">Calculamos <b>${Math.round(v.p_ours * 100)} de cada 100</b>; la cuota de BetPlay supone ${Math.round(v.p_book * 100)}. Precio justo: ${odd(v.fair_odds)}.</p></div>`;
+          <p class="ex">Pinnacle, la casa más precisa, le da <b>${Math.round(v.p_ours * 100)} de cada 100</b> (cuota justa ${odd(v.fair_odds)}); la cuota de BetPlay supone ${Math.round(v.p_book * 100)}: paga de más.</p></div>`;
+      } else if (v.status === "no_apostar" && v.reason === "sin_referencia") {
+        verdict = `<div class="v no"><div class="eb">Solo pronóstico</div><div class="big">${esc(d.pick.title)}</div>
+          <p class="ex">Para esta liga no tenemos la cuota de Pinnacle para comparar. Nuestro modelo solo no le ha ganado al mercado en las pruebas, así que no te recomendamos apostar aquí.</p></div>`;
       } else if (v.status === "no_apostar") {
         verdict = `<div class="v no"><div class="eb">Veredicto</div><div class="big">Mejor no apostar</div>
           <p class="ex">Ninguna cuota paga lo suficiente. Lo más cercano: <b>${esc(v.closest)}</b> a ${odd(v.odds)}; valdría la pena desde <b>${odd(v.min_odds)}</b>.</p></div>`;
